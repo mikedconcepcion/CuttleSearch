@@ -1,0 +1,106 @@
+; CuttleSearch: the index builder's vectors and output (see build.tasm).
+;   put32, put64, putbytes   values and bytes into the output buffer (r43, r44), flushed when full
+;   v32get/set, v64get/set   vectors of u32 or u64 in 32 KB chunks behind a table of 1,024 chunk references;
+;                            a chunk is made when first set. They use r16-r19 and r0 only.
+
+put32:                                  ; r1 -> the output, 4 bytes
+        mov  r19, r1
+        li   r16, 65524
+        le   r17, r44, r16
+        jnz  r17, p32_ok
+        call flush
+p32_ok: stx.32 r43, r19, r44
+        addi r44, r44, 4
+        ret
+
+put64:                                  ; r1 -> the output, 8 bytes
+        mov  r19, r1
+        li   r16, 65520
+        le   r17, r44, r16
+        jnz  r17, p64_ok
+        call flush
+p64_ok: stx.64 r43, r19, r44
+        addi r44, r44, 8
+        ret
+
+putbytes:                               ; r1 = a heap chunk, r2 = offset, r3 = n (<= 32,768) -> the output
+        mov  r56, r1
+        mov  r57, r2
+        mov  r58, r3
+        li   r16, 65521
+        sub  r16, r16, r58
+        le   r17, r44, r16
+        jnz  r17, pb_room
+        call flush
+pb_room:
+        li   r59, 0
+pb_cp:  ge   r16, r59, r58
+        jnz  r16, pb_done
+        add  r17, r57, r59
+        ldx.64 r18, r56, r17
+        add  r17, r44, r59
+        stx.64 r43, r18, r17
+        addi r59, r59, 8
+        jmp  pb_cp
+pb_done:
+        add  r44, r44, r58
+        ret
+
+v32get: li   r16, 13                    ; r1 = a vector, r2 = i -> r0 (u32 elements, 8,192 a chunk)
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r18, r1, r17
+        li   r16, 8191
+        and  r19, r2, r16
+        li   r16, 2
+        shl  r19, r19, r16
+        ldx.32 r0, r18, r19
+        ret
+
+v32set: li   r16, 13                    ; r1 = a vector, r2 = i, r3 = the value (a chunk is made when first set)
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r18, r1, r17
+        jnz  r18, v32s_have
+        li   r16, 32768
+        alloc.arena r18, r16
+        stx.64 r1, r18, r17
+v32s_have:
+        li   r16, 8191
+        and  r19, r2, r16
+        li   r16, 2
+        shl  r19, r19, r16
+        stx.32 r18, r3, r19
+        ret
+
+v64get: li   r16, 12                    ; u64 elements, 4,096 a chunk
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r18, r1, r17
+        li   r16, 4095
+        and  r19, r2, r16
+        li   r16, 3
+        shl  r19, r19, r16
+        ldx.64 r0, r18, r19
+        ret
+
+v64set: li   r16, 12
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r18, r1, r17
+        jnz  r18, v64s_have
+        li   r16, 32768
+        alloc.arena r18, r16
+        stx.64 r1, r18, r17
+v64s_have:
+        li   r16, 4095
+        and  r19, r2, r16
+        li   r16, 3
+        shl  r19, r19, r16
+        stx.64 r18, r3, r19
+        ret
+

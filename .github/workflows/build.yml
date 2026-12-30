@@ -1,0 +1,107 @@
+name: build
+
+# Builds both forms of cuttlesearch-host from source on one system and checks them. Called by ci.yml on every push
+# and by release.yml for a release's files.
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TRINE_TAG: v1.1.2          # the Trine release the engine is checked on
+  CUTTLEDB_TAG: v1.1.0       # the CuttleDB that is followed, and that reads snapshots in the form with a database
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: mikedconcepcion/Trine
+          ref: ${{ env.TRINE_TAG }}
+          path: .trine
+      - uses: actions/checkout@v4
+        with:
+          repository: mikedconcepcion/CuttleDB
+          ref: ${{ env.CUTTLEDB_TAG }}
+          path: .cuttledb
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Names and compiler
+        id: names
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            echo "exe=.exe" >> "$GITHUB_OUTPUT"
+            echo "asset=cuttlesearch-windows-x64" >> "$GITHUB_OUTPUT"
+            echo "ROOT=$(cygpath -m "$PWD")" >> "$GITHUB_ENV"
+            echo "CC=gcc" >> "$GITHUB_ENV"
+          else
+            echo "exe=" >> "$GITHUB_OUTPUT"
+            echo "asset=cuttlesearch-linux-x64" >> "$GITHUB_OUTPUT"
+            echo "ROOT=$PWD" >> "$GITHUB_ENV"
+            echo "CC=clang" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Trine, then both forms
+        run: |
+          "$CC" --version
+          export TRINE_SRC="$ROOT/.trine"
+          (cd .trine && ./build.sh)
+          CS_DB=none sh trine/host/build.sh
+          CDB_SRC="$ROOT/.cuttledb/trine" sh trine/host/build.sh
+          ls -l trine/build
+
+      - name: Check them
+        env:
+          EXE: ${{ steps.names.outputs.exe }}
+        run: |
+          export TRINE_SRC="$ROOT/.trine"
+          C="$ROOT/trine/host"; B="$ROOT/trine/build"
+          for c in list phrase heap cover; do
+            CS_HOST="$B/cuttlesearch-host-nodb$EXE" python -I "$C/${c}_check.py"
+          done
+          for c in live filter secure; do
+            CS_HOST="$B/cuttlesearch-host$EXE" python -I "$C/${c}_check.py"
+          done
+
+      - name: Check that it follows a CuttleDB table
+        env:
+          EXE: ${{ steps.names.outputs.exe }}
+        run: |
+          TRINE_SRC="$ROOT/.trine" sh .cuttledb/trine/host/build.sh
+          export CUTTLEDB_SERVER_BIN="$ROOT/.cuttledb/trine/build/cuttledb-server$EXE"
+          CS_HOST="$ROOT/trine/build/cuttlesearch-host-nodb$EXE" python -I trine/host/follow_check.py right faults start
+          CS_HOST="$ROOT/trine/build/cuttlesearch-host$EXE" python -I trine/host/follow_check.py faults
+
+      - name: Put the release's folder together
+        env:
+          EXE: ${{ steps.names.outputs.exe }}
+          D: ${{ steps.names.outputs.asset }}
+        run: |
+          mkdir -p "out/$D/scripts"
+          cp "trine/build/cuttlesearch-host-nodb$EXE" "trine/build/cuttlesearch-host$EXE" "out/$D/"
+          cp trine/build/build.tbin trine/build/merge.tbin trine/build/qtok.tbin trine/build/find.tbin "out/$D/"
+          cp LICENSE README.md "out/$D/"
+          cp scripts/make_rows.py "out/$D/scripts/"
+          cd out
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$D.zip" "$D"; else tar czf "$D.tar.gz" "$D"; fi
+          rm -r "$D"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.names.outputs.asset }}
+          path: out/
+          if-no-files-found: error

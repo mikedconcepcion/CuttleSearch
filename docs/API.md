@@ -1,17 +1,18 @@
 # CuttleSearch HTTP API
 
 CuttleSearch is a **read-only** JSON search API. It performs no request-driven
-writes — every endpoint only reads a pre-built index snapshot. That property is
+writes: every endpoint only reads the index made when the server started. That property is
 the security model: there is no request path that can mutate the database, the
 filesystem, or spawn a process. This is what makes it safe to expose publicly
 (the Algolia / Stripe shape: a public read-only API any HTTP client can call).
 
 Base URL in examples: `http://HOST:8787`. In production, terminate TLS and apply
-rate-limiting at the edge (nginx / Cloudflare) — see [DEPLOY.md](DEPLOY.md).
+rate-limiting at the edge (nginx / Cloudflare) — see [DEPLOY.md](../deploy/DEPLOY.md).
 
 Response framing: `Connection: close` with read-until-EOF (no `Content-Length`).
 Content type is always `application/json; charset=utf-8` with
-`X-Content-Type-Options: nosniff`.
+`X-Content-Type-Options: nosniff`. `Access-Control-Allow-Origin` is sent only when the server was started with
+`--allow-origin` (0.9.0 always sent `*`).
 
 ---
 
@@ -21,24 +22,40 @@ Liveness probe. No auth, no query.
 
 ```
 $ curl -s http://HOST:8787/health
-{"status":"ok","service":"cuttlesearch","version":"0.9.0"}
+{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2"}
 ```
 
 Always `200`. Use this for container/orchestrator health checks.
+
+When an index [follows a CuttleDB table](#data-lifecycle), one more field says how that goes, by index name:
+
+```
+{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2","follows":{"default":"live"}}
+```
+
+| state | what it means | what searches find |
+|---|---|---|
+| `live` | the table is followed | the table as it was a moment ago |
+| `offline` | no CuttleDB answers | what the last index holds |
+| `missing` | the database, the table or a named column is gone | nothing |
+| `failed` | the rows can't be indexed, being too many words for instance; the server's error output has the reason | what the last index holds |
+
+The reply stays `200` in all four, since searches are answered in all four. A monitor that cares should read the field.
 
 ---
 
 ## `GET /search?q=<query>`
 ## `POST /search?q=<query>`
 
-Run a search over the loaded index and return ranked hits. Two retrieval signals
-are available and may be used together: **`q`** (BM25 full-text) and **`filter`**
-(a Boolean expression over indexed columns). At least one of the two is required.
+Run a search over the index and return ranked hits. **`q`** (plain words) or **`match`** (phrases and word beginnings)
+ranks; **`filter`** (a Boolean expression over typed columns) selects, alone or together with one of them. At least
+one of the three is required.
 
 | Param | In | Required | Notes |
 |-------|----|----------|-------|
-| `q`   | query string | one of `q`/`filter` | The full-text search text (BM25). URL-encoded: `+` and `%20` become spaces; `%XX` decodes to bytes (UTF-8 supported). Control bytes, `"`, and `\` are stripped server-side. An **empty** value (`q=`) is treated as *absent*, not an error — so `q=&filter=...` is a valid filter-only request. (`q=` with no `filter` is still a `400`.) |
-| `filter` | query string | one of `q`/`filter` | A Boolean filter expression (see [grammar](#filter-expression-grammar)). URL-encode it: spaces as `+`/`%20`, `"` as `%22`, `=`/`<`/`>` as `%3D`/`%3C`/`%3E`, etc. Decoded server-side; CR/LF, other control bytes, and `\` are stripped (so it can never inject a second command), while quotes and DSL operators are preserved. |
+| `q`   | query string | one of `q`/`match`/`filter` | The full-text search text (BM25). URL-encoded: `+` and `%20` become spaces; `%XX` decodes to bytes (UTF-8 supported). Control bytes, `"`, and `\` are stripped server-side. An **empty** value (`q=`) is treated as *absent*, not an error — so `q=&filter=...` is a valid filter-only request. (`q=` with no `filter` is still a `400`.) |
+| `match` | query string | instead of `q` | Quoted phrases, each optionally followed by `*` for a word's beginning, joined by `OR`: `"lazy dog"`, `"riv"*`, `"fox" OR "river bank"`. URL-encode it. A malformed one is a `400`. Since 1.0.0. |
+| `filter` | query string | one of `q`/`match`/`filter` | A Boolean filter expression (see [grammar](#filter-expression-grammar)). URL-encode it: spaces as `+`/`%20`, `"` as `%22`, `=`/`<`/`>` as `%3D`/`%3C`/`%3E`, etc. Decoded server-side; CR/LF, other control bytes, and `\` are stripped (so it can never inject a second command), while quotes and DSL operators are preserved. |
 | `index` | query string | no | Which named collection to search. Selects among the snapshots loaded at boot (e.g. `default`, `b`). Absent, empty, or **unknown** values silently fall back to the default index; the response echoes the `index` that actually answered. The name indexes a fixed in-memory roster — it is never used as a filesystem path, so values like `../index` are harmless and just fall back. |
 | `k`   | query string | no | Max hits to return. Clamped to `[1,100]`; absent/zero/negative/non-numeric defaults to `10`. Leading digits followed by junk are honored (`k=5x` → `5`); any trailing junk is skipped so it never swallows the params that follow it. |
 | `mode`| query string | no | Retrieval mode. `bm25` (default) is live. `vector` and `hybrid` are proven in the reference engine but not yet in the binary → `501`. Any other value → `400`. |
@@ -81,7 +98,8 @@ valid empty result: `"total":0,"hits":[]`.
 
 ### Filtered search — `200`
 
-A Boolean `filter` selects rows by structured predicates over indexed columns.
+A Boolean `filter` selects rows by structured predicates over typed columns. It needs an index that came from a CuttleDB
+snapshot (`snap:FILE`); on any other it is a `400` that says so.
 Combine it with `q` to rank the selected rows by full-text relevance, or use it
 alone to retrieve every matching row.
 
@@ -118,7 +136,7 @@ syntactically invalid expression is **not** an error: it simply matches no rows
 ### Multi-index routing — `200`
 
 One CuttleSearch process can serve several independent collections. The operator
-loads each snapshot at boot under a name (`default`, `b`, …); a request selects
+names each one at the start (`--index b=FILE`, up to 8 beside `default`); a request selects
 one with the `index` param. Routing is by name against a **fixed in-memory
 roster** — the name never touches the filesystem, so it can't be used to load an
 arbitrary file or traverse paths.
@@ -148,10 +166,12 @@ against what came back. The `index` param composes with everything else —
 |--------|-------------------|------|
 | `400`  | `bad_request` | neither `q` nor `filter` supplied (`{"message":"missing required parameter: provide q (full-text) or filter (Boolean)"}`) |
 | `400`  | `bad_request` | raw `"` or `\` in the `q` value (`{"message":"invalid characters in query"}`) — note this applies to `q` only; `filter` legitimately contains quotes and is sanitized rather than rejected |
+| `400`  | `bad_request` | both `q` and `match`; a malformed `match`; `filter` on an index with no typed columns |
 | `400`  | `bad_request` | unrecognized `mode` value — only `bm25` is live; `vector` / `hybrid` are recognized but return `501` (see below), and any other value is a `400` |
 | `404`  | `not_found` | unknown route |
+| `405`  | `method_not_allowed` | a method other than `GET`, `POST`, `OPTIONS` |
 | `413`  | `payload_too_large` | request line exceeds 8192 bytes |
-| `501`  | `not_implemented` | `mode=vector` or `mode=hybrid` (roadmap; use `bm25`) |
+| `501`  | `not_implemented` | `mode=vector` or `mode=hybrid`: not supported, use `bm25` |
 
 Error envelope shape:
 
@@ -217,53 +237,71 @@ its input schema, so an agent can self-configure without hard-coding the API.
 
 ```
 $ curl -s http://HOST:8787/mcp.json
-{"name":"cuttlesearch","version":"0.9.0",
+{"name":"cuttlesearch","version":"1.0.0",
  "description":"Read-only full-text BM25 search over a pre-built index.",
  "tools":[{"name":"search","endpoint":"/search","method":"GET",
            "inputSchema":{"type":"object",
              "properties":{"q":{"type":"string"},
+               "match":{"type":"string"},
                "filter":{"type":"string"},
                "k":{"type":"integer","minimum":1,"maximum":100,"default":10},
                "index":{"type":"string","default":"default"},
                "mode":{"type":"string","enum":["bm25"],"default":"bm25"}},
-             "anyOf":[{"required":["q"]},{"required":["filter"]}]}}],
- "transport":{"http":{"baseUrl":"/"},"jsonrpc":"... on the roadmap ..."}}
+             "anyOf":[{"required":["q"]},{"required":["match"]},{"required":["filter"]}]}}],
+ "transport":{"http":{"baseUrl":"/"},"jsonrpc":"Not served: call the search tool over HTTP at /search."}}
 ```
 
-The `transport.jsonrpc` note is honest: a conformant MCP JSON-RPC endpoint at
-`/mcp` is roadmap, not shipped. Today the `search` tool is callable directly
-over HTTP at `/search`. Always `200`; cacheable.
+There is no MCP JSON-RPC endpoint: this page describes the `search` tool, and a
+client calls it over HTTP at `/search`. Always `200`; cacheable.
 
 ---
 
-## What the engine maps to
+## Limits
 
-`GET /search` runs against the snapshot loaded at boot using one of two fixed
-read-only verbs:
+A request line of 8,192 bytes (`413` past it), 1,024 bytes of one value (the rest is dropped), 100 results, 256
+connections at once. A request has 10 seconds to arrive whole and may pause 5; a client that takes nothing of its reply
+for 5 seconds is dropped.
 
-- a `q`-only request runs CuttleDB's `LSEARCH` verb (`db_search` opcode);
-- any request carrying a `filter` runs the `BSEARCH` Boolean verb (`db_bsearch`
-  opcode), with `q` (when present) supplied as the BM25 scoring atom.
-
-Each verb is **hardcoded in the VM** — a request can never select a different
-(write-capable) verb. Both the query term and the filter expression are
-sanitized bound parameters stripped of CR/LF and other control bytes, so neither
-can inject a second wire command. See the [security model](#) in DEPLOY.md.
+**How words match.** Text is cut into words as SQLite's FTS5 does with `porter unicode61` (accents are folded, `_` is
+part of a word), and English endings are taken off: `foxes` finds `fox`. The words of `q` are joined by OR and ranked by
+FTS5's bm25; a title's words count 6 times a body's, a section's 3, a tag's 2. A word found in half of the documents or
+more weighs almost nothing: its score prints as `0.0000`.
 
 ## Data lifecycle
 
-The server is read-only. Indexes are built **offline** and loaded **at boot**:
+No request changes the index. It comes from one of three places, named when the server starts:
 
 ```
-offline ingest  ->  index.snap   ->  server LOADs read-only at boot  (name: default)
-(build tool)        index_b.snap                                     (name: b)
-                    (operator)       (db_load, operator-config paths)
+your documents -> scripts/make_rows.py -> docs.rows  -> cuttlesearch-host docs.rows --http 8787
+CuttleDB       -> SAVE                 -> index.snap -> cuttlesearch-host snap:index.snap --http 8787
+CuttleDB, live                                       -> cuttlesearch-host cuttledb:HOST:PORT/TABLE --http 8787
 ```
 
-Each snapshot is loaded under a fixed name into its own read-only handle. Adding
-a collection is an operator action — build a snapshot, register it under a name,
-restart — never a request-driven one. The `index` param chooses **among** the
-already-loaded names; it can't introduce a new one or point at a file on disk.
+**A file** is read once, at the start. To change the data, make a new file and start the service again.
 
-To update an index, build a new snapshot and restart the service. Ingestion and
-all write paths live outside the public binary.
+**A CuttleDB table is followed** (CuttleDB 1.1.0 or later). The server reads the table, listens for its changes, and
+makes the index again when there are any, beside the one that answers. A search sees either the old index or the new
+one. During changes that never stop, the server rests for as long as each index took to make.
+
+The table is read while others write to it, 2,000 rows at a time, so an index made in the middle of a large change can
+hold a part of it, until the next one a moment later. CuttleDB also shows the rows of a transaction that is still open;
+searches can find them, and lose them again if it is rolled back.
+
+`cuttledb:HOST:PORT/TABLE` takes options behind a `?`, joined by `&`. Put the whole name in quotes in a shell, and
+write a `&` or `%` inside a value as `%26` or `%25`.
+
+| option | what it names | without it |
+|---|---|---|
+| `id=` | the column with the rows' ids: whole numbers, each once | `id` |
+| `body=` | the column with the text | `body`, else `text`, else the only TEXT column left |
+| `title=`, `section=`, `tags=` | the columns whose words count 6, 3 and 2 times a body's | the TEXT columns of those names, if there are any |
+| `where=` | a condition in CuttleDB's SQL; only rows that meet it are searched | every row |
+| `db=` | the database's number on that server | `0` |
+
+A server that asks for a password gets the one in the environment variable `CUTTLEDB_TOKEN`. The connection isn't
+encrypted, so keep both programs on one machine or on a network of your own. `filter=` doesn't work on a followed table
+(`400`); `where=` sets a condition for all searches instead.
+
+At the start the table has to be there: the server tries for ten seconds, then stops and says what was wrong.
+
+`index` chooses among the names given at the start; it cannot introduce a new one or point at a file.

@@ -1,15 +1,10 @@
-# Run CuttleSearch locally (Windows PowerShell). Resolves the runtime from bin/
-# and execs the program from server/ so index.snap is found relative to it.
+# Serve a rows file or a CuttleDB snapshot on this machine:  scripts\run.ps1 docs.rows [PORT]   (snap:FILE works too)
+param([Parameter(Mandatory = $true)][string]$Rows, [int]$Port = 8787)
 $ErrorActionPreference = "Stop"
-
-$root = Split-Path -Parent $PSScriptRoot
-$engine = Join-Path $root "bin\cuttledb-server.exe"
-if (-not (Test-Path $engine)) { $engine = Join-Path $root "bin\cuttledb-server" }
-
-if (-not (Test-Path $engine)) {
-    Write-Error "engine not found at $root\bin\cuttledb-server[.exe] — see bin\README.md"
-    exit 1
+$build = Join-Path (Split-Path -Parent $PSScriptRoot) "trine\build"
+$names = if ($Rows.StartsWith("snap:")) { @("cuttlesearch-host.exe") } else { @("cuttlesearch-host-nodb.exe", "cuttlesearch-host.exe") }
+foreach ($n in $names) {
+    $f = Join-Path $build $n
+    if (Test-Path $f) { & $f $Rows --http $Port; exit $LASTEXITCODE }
 }
-
-Set-Location (Join-Path $root "server")
-& $engine "cuttlesearch.obin"
+Write-Error "not built yet: see Build in README.md"

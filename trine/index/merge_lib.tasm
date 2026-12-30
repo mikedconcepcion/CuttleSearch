@@ -1,0 +1,271 @@
+; CuttleSearch step 2b, part 2: the merge's term records, their order, and its input and output (see merge.tasm,
+; whose registers these use).
+
+; ---------------------------------------------------------------- the terms' records and their order
+
+cursors:                                ; every slice's cursor back to its first record
+        li   r4, 0
+        li   r5, 0
+cu_l:   ge   r16, r5, r20
+        jnz  r16, cu_d
+        ldx.64 r6, r33, r4
+        addi r7, r4, 24
+        stx.64 r33, r6, r7
+        addi r4, r4, 64
+        addi r5, r5, 1
+        jmp  cu_l
+cu_d:   ret
+
+rec:    li   r16, 10                    ; r2 = a record -> r6 its chunk, r7 its offset
+        shr  r17, r2, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r6, r27, r17
+        li   r16, 1023
+        and  r7, r2, r16
+        li   r16, 5
+        shl  r7, r7, r16
+        ret
+
+head:                                   ; r1 = a slice's place in SL: its cursor's record, cached there
+        addi r8, r1, 24
+        ldx.64 r2, r33, r8
+        addi r8, r1, 8
+        ldx.64 r9, r33, r8
+        ge   r8, r2, r9
+        jnz  r8, hd_none
+        call rec
+        ldx.64 r16, r6, r7
+        addi r8, r1, 32
+        stx.64 r33, r16, r8             ; 32 its first 8 bytes
+        addi r17, r7, 16
+        ldx.32 r16, r6, r17
+        addi r8, r1, 40
+        stx.64 r33, r16, r8             ; 40 its length
+        addi r17, r7, 8
+        ldx.64 r16, r6, r17
+        addi r8, r1, 48
+        stx.64 r33, r16, r8             ; 48 its place
+hd_none:
+        ret
+
+tcmp:                                   ; r4, r5 = two slices' places in SL -> r0 = -1, 0, 1 as r4's head sorts
+        addi r6, r4, 32                 ; before, with or after r5's: unsigned bytes, then the shorter first
+        ldx.64 r6, r33, r6
+        addi r7, r5, 32
+        ldx.64 r7, r33, r7
+        eq   r8, r6, r7
+        jnz  r8, tc_same8
+        ltu  r8, r6, r7
+        jnz  r8, tc_lt
+tc_gt:  li   r0, 1
+        ret
+tc_lt:  li   r0, -1
+        ret
+tc_same8:
+        addi r6, r4, 40
+        ldx.64 r6, r33, r6              ; the lengths
+        addi r7, r5, 40
+        ldx.64 r7, r33, r7
+        mov  r9, r6
+        lt   r8, r7, r6
+        jz   r8, tc_min
+        mov  r9, r7                     ; the shorter
+tc_min: li   r8, 8
+        le   r8, r9, r8
+        jnz  r8, tc_len
+        addi r60, r4, 48                ; past 8 bytes: the heap, a word at a time (zero past each term)
+        ldx.64 r60, r33, r60
+        addi r61, r5, 48
+        ldx.64 r61, r33, r61
+        li   r16, 16
+        shr  r62, r60, r16
+        shr  r63, r61, r16
+        li   r16, 3
+        shl  r62, r62, r16
+        shl  r63, r63, r16
+        ldx.64 r62, r29, r62
+        ldx.64 r63, r29, r63
+        li   r16, 65535
+        and  r60, r60, r16
+        and  r61, r61, r16
+        li   r15, 8
+tc_w:   ge   r8, r15, r9
+        jnz  r8, tc_len
+        add  r16, r60, r15
+        ldx.64 r16, r62, r16
+        add  r17, r61, r15
+        ldx.64 r17, r63, r17
+        ne   r8, r16, r17
+        jnz  r8, tc_byte
+        addi r15, r15, 8
+        jmp  tc_w
+tc_byte:                                ; the first byte that differs is the lowest that does
+        xor  r8, r16, r17
+        li   r15, 0
+tc_b:   shr  r0, r8, r15
+        and  r0, r0, r55
+        jnz  r0, tc_bd
+        addi r15, r15, 8
+        jmp  tc_b
+tc_bd:  shr  r16, r16, r15
+        and  r16, r16, r55
+        shr  r17, r17, r15
+        and  r17, r17, r55
+        ltu  r8, r16, r17
+        jnz  r8, tc_lt
+        jmp  tc_gt
+tc_len: eq   r8, r6, r7
+        jnz  r8, tc_eq
+        lt   r8, r6, r7
+        jnz  r8, tc_lt
+        jmp  tc_gt
+tc_eq:  li   r0, 0
+        ret
+
+bswap:                                  ; r1 -> r0, its 8 bytes reversed
+        ldc  r16, 0x00FF00FF00FF00FF
+        li   r18, 8
+        and  r17, r1, r16
+        shl  r17, r17, r18
+        shr  r0, r1, r18
+        and  r0, r0, r16
+        or   r0, r0, r17
+        ldc  r16, 0x0000FFFF0000FFFF
+        li   r18, 16
+        and  r17, r0, r16
+        shl  r17, r17, r18
+        shr  r0, r0, r18
+        and  r0, r0, r16
+        or   r0, r0, r17
+        li   r18, 32
+        shl  r17, r0, r18
+        shr  r0, r0, r18
+        or   r0, r0, r17
+        ret
+
+; ---------------------------------------------------------------- input and output
+
+mg_init:
+        li   r55, 255
+        ldc  r54, 0xFFFFFFFF
+        li   r1, 65528
+        alloc.arena r40, r1             ; input buffer
+        alloc.arena r43, r1             ; output buffer
+        alloc.arena r30, r1             ; the first heap chunk
+        li   r1, 8192                   ; chunk tables: 1,024 references each
+        alloc.arena r25, r1
+        alloc.arena r26, r1
+        alloc.arena r27, r1
+        alloc.arena r28, r1
+        alloc.arena r29, r1
+        alloc.arena r34, r1
+        st.64 r29, r30, 0
+        li   r1, 4096
+        alloc.arena r33, r1             ; SL
+        li   r41, 0
+        li   r42, 0
+        li   r44, 0
+        li   r20, 0
+        li   r21, 0
+        li   r22, 0
+        li   r23, 0
+        li   r24, 0
+        li   r31, 0
+        li   r32, 0
+        li   r35, 0
+        li   r36, 0
+        li   r15, 0
+        ret
+
+fill:                                   ; refill the input buffer; r42 = 0 at the end of input
+        li   r1, 0
+        mov  r2, r40
+        li   r3, 65528
+        host 1                          ; READ
+        li   r41, 0
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, fl_err
+        mov  r42, r0
+        ret
+fl_err: trap 3                          ; READ failed (is stdin granted?)
+
+getb:                                   ; r0 = the next input byte, or -1 at the end of input
+        lt   r16, r41, r42
+        jnz  r16, gb_have
+        call fill
+        jnz  r42, gb_have
+        li   r0, -1
+        ret
+gb_have:
+        ldx.8 r0, r40, r41
+        and  r0, r0, r55
+        addi r41, r41, 1
+        ret
+
+getb_req:                               ; the next byte, which must exist
+        call getb
+        li   r16, 0
+        lt   r16, r0, r16
+        jnz  r16, gq_bad
+        ret
+gq_bad: trap 2                          ; input ended inside a partial index
+
+get64:                                  ; r0 = the next 8 bytes, little-endian (uses r16-r19)
+        sub  r16, r42, r41
+        li   r17, 8
+        lt   r16, r16, r17
+        jnz  r16, g64_slow
+        ldx.64 r0, r40, r41
+        addi r41, r41, 8
+        ret
+g64_slow:
+        li   r18, 0
+        li   r19, 0
+g64_l:  li   r16, 64
+        ge   r16, r19, r16
+        jnz  r16, g64_d
+        call getb_req
+        shl  r0, r0, r19
+        or   r18, r18, r0
+        addi r19, r19, 8
+        jmp  g64_l
+g64_d:  mov  r0, r18
+        ret
+
+get32:                                  ; r0 = the next 4 bytes, little-endian, unsigned
+        sub  r16, r42, r41
+        li   r17, 4
+        lt   r16, r16, r17
+        jnz  r16, g32_slow
+        ldx.32 r0, r40, r41
+        and  r0, r0, r54
+        addi r41, r41, 4
+        ret
+g32_slow:
+        li   r18, 0
+        li   r19, 0
+g32_l:  li   r16, 32
+        ge   r16, r19, r16
+        jnz  r16, g32_d
+        call getb_req
+        shl  r0, r0, r19
+        or   r18, r18, r0
+        addi r19, r19, 8
+        jmp  g32_l
+g32_d:  mov  r0, r18
+        ret
+
+flush:                                  ; write out what the output buffer holds
+        jz   r44, fs_none
+        li   r1, 1
+        mov  r2, r43
+        mov  r3, r44
+        host 2                          ; WRITE
+        ne   r16, r0, r44
+        jnz  r16, fs_bad
+        li   r44, 0
+fs_none:
+        ret
+fs_bad: trap 4                          ; a short WRITE

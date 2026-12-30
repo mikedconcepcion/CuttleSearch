@@ -1,0 +1,45 @@
+{
+"note": "CuttleDB on Trine's difference 40 (rows that tie on a text score rank by row, ascending; 0.9 leaves them as msvcrt's qsort does), on the small table. Each body is this host's, read against 0.9's.",
+"cases": [
+{
+"case": "filter=0~%22fox%22",
+"why": "rows 0 and 7 tie on `fox` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7; the rows with no score follow the sort's swaps",
+"body": "{\"query\":\"\",\"k\":10,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":8,\"hits\":[{\"id\":4,\"score\":0.016393,\"text\":\"fox fox fox\"},{\"id\":0,\"score\":0.016129,\"text\":\"the quick brown fox\"},{\"id\":7,\"score\":0.015873,\"text\":\"the river fox swims\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":1,\"score\":0.000000,\"text\":\"lazy dog by the river\"},{\"id\":5,\"score\":0.000000,\"text\":\"nothing here\"},{\"id\":6,\"score\":0.000000,\"text\":\"brown\"},{\"id\":2,\"score\":0.000000,\"text\":\"a brown dog and a brown cat\"}]}\r\n"
+},
+{
+"case": "q=brown&filter=0~%22fox%22",
+"why": "rows 0 and 7 tie on `fox` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7, so row 0's fused score has rank 2 where 0.9's has rank 3, and row 7 the reverse",
+"body": "{\"query\":\"brown\",\"k\":10,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":8,\"hits\":[{\"id\":0,\"score\":0.032002,\"text\":\"the quick brown fox\"},{\"id\":4,\"score\":0.016393,\"text\":\"fox fox fox\"},{\"id\":6,\"score\":0.016393,\"text\":\"brown\"},{\"id\":2,\"score\":0.016129,\"text\":\"a brown dog and a brown cat\"},{\"id\":7,\"score\":0.015873,\"text\":\"the river fox swims\"},{\"id\":5,\"score\":0.000000,\"text\":\"nothing here\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":1,\"score\":0.000000,\"text\":\"lazy dog by the river\"}]}\r\n"
+},
+{
+"case": "filter=0~%22fox%22%20AND%202%3E6",
+"why": "rows 0 and 7 tie on `fox` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7; row 0 does not pass the filter, and row 7 keeps rank 3's score",
+"body": "{\"query\":\"\",\"k\":10,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":5,\"hits\":[{\"id\":4,\"score\":0.016393,\"text\":\"fox fox fox\"},{\"id\":7,\"score\":0.015873,\"text\":\"the river fox swims\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":1,\"score\":0.000000,\"text\":\"lazy dog by the river\"},{\"id\":2,\"score\":0.000000,\"text\":\"a brown dog and a brown cat\"}]}\r\n"
+},
+{
+"case": "q=the&filter=2%3E-100&k=100",
+"why": "rows 0 and 7 tie on `the` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7",
+"body": "{\"query\":\"the\",\"k\":100,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":8,\"hits\":[{\"id\":0,\"score\":0.016393,\"text\":\"the quick brown fox\"},{\"id\":7,\"score\":0.016129,\"text\":\"the river fox swims\"},{\"id\":1,\"score\":0.015873,\"text\":\"lazy dog by the river\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":4,\"score\":0.000000,\"text\":\"fox fox fox\"},{\"id\":5,\"score\":0.000000,\"text\":\"nothing here\"},{\"id\":6,\"score\":0.000000,\"text\":\"brown\"},{\"id\":2,\"score\":0.000000,\"text\":\"a brown dog and a brown cat\"}]}\r\n"
+},
+{
+"case": "filter=1~%22a%22",
+"why": "rows 0, 2 and 6 tie on `a` in column 1 (each kind is that one word): 0.9 ranks 2, 6, 0; CuttleDB on Trine 0, 2, 6",
+"body": "{\"query\":\"\",\"k\":10,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":8,\"hits\":[{\"id\":0,\"score\":0.016393,\"text\":\"the quick brown fox\"},{\"id\":2,\"score\":0.016129,\"text\":\"a brown dog and a brown cat\"},{\"id\":6,\"score\":0.015873,\"text\":\"brown\"},{\"id\":5,\"score\":0.015625,\"text\":\"nothing here\"},{\"id\":4,\"score\":0.000000,\"text\":\"fox fox fox\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":1,\"score\":0.000000,\"text\":\"lazy dog by the river\"},{\"id\":7,\"score\":0.000000,\"text\":\"the river fox swims\"}]}\r\n"
+},
+{
+"case": "q=THE&filter=2%3E-100",
+"why": "rows 0 and 7 tie on `the` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7",
+"body": "{\"query\":\"THE\",\"k\":10,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":8,\"hits\":[{\"id\":0,\"score\":0.016393,\"text\":\"the quick brown fox\"},{\"id\":7,\"score\":0.016129,\"text\":\"the river fox swims\"},{\"id\":1,\"score\":0.015873,\"text\":\"lazy dog by the river\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":4,\"score\":0.000000,\"text\":\"fox fox fox\"},{\"id\":5,\"score\":0.000000,\"text\":\"nothing here\"},{\"id\":6,\"score\":0.000000,\"text\":\"brown\"},{\"id\":2,\"score\":0.000000,\"text\":\"a brown dog and a brown cat\"}]}\r\n"
+},
+{
+"case": "q=brown&filter=0~%22fox%22%20OR%202%3E50",
+"why": "rows 0 and 7 tie on `fox` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7, so row 0's fused score has rank 2 where 0.9's has rank 3, and row 7 the reverse",
+"body": "{\"query\":\"brown\",\"k\":10,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":8,\"hits\":[{\"id\":0,\"score\":0.032002,\"text\":\"the quick brown fox\"},{\"id\":4,\"score\":0.016393,\"text\":\"fox fox fox\"},{\"id\":6,\"score\":0.016393,\"text\":\"brown\"},{\"id\":2,\"score\":0.016129,\"text\":\"a brown dog and a brown cat\"},{\"id\":7,\"score\":0.015873,\"text\":\"the river fox swims\"},{\"id\":5,\"score\":0.000000,\"text\":\"nothing here\"},{\"id\":3,\"score\":0.000000,\"text\":\"caf\u00c3\u00a9 au lait \u00c3\u00a9t\u00c3\u00a9\"},{\"id\":1,\"score\":0.000000,\"text\":\"lazy dog by the river\"}]}\r\n"
+},
+{
+"case": "q=fox&filter=2%3E-100&k=2",
+"why": "rows 0 and 7 tie on `fox` (once each, in four words): 0.9 ranks 7 then 0, CuttleDB on Trine 0 then 7; with k=2 the second hit is row 0 where 0.9 has row 7",
+"body": "{\"query\":\"fox\",\"k\":2,\"index\":\"default\",\"mode\":\"filter\",\"took_ms\":0,\"total\":2,\"hits\":[{\"id\":4,\"score\":0.016393,\"text\":\"fox fox fox\"},{\"id\":0,\"score\":0.016129,\"text\":\"the quick brown fox\"}]}\r\n"
+}
+]
+}

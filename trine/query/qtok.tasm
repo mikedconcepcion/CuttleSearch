@@ -1,0 +1,63 @@
+; CuttleSearch: the query tokenizer, resident in the host. The analyzer's main
+; (../analyzer/analyzer.tasm) with one change: each record's tokens are flushed as soon as they are written, so the
+; host can take them and leave this VM paused at its next READ until the next query.
+;
+; Standard input:  records, each a u32 length (little-endian) and that many bytes of text (UTF-8).
+; Standard output: for each record, its tokens (u16 length, then the bytes), then 0xFFFF, flushed.
+; Built with tokenize.tasm, porter.tasm and uni61_tables.tasm (host/build.sh).
+
+.mem 393216
+.entry main
+
+main:   call tok_init
+rec_loop:
+        call getb                       ; a record's length, or the end of input
+        li   r16, 0
+        lt   r16, r0, r16
+        jnz  r16, finish
+        mov  r47, r0
+        call getb_req
+        li   r16, 8
+        shl  r0, r0, r16
+        or   r47, r47, r0
+        call getb_req
+        li   r16, 16
+        shl  r0, r0, r16
+        or   r47, r47, r0
+        call getb_req
+        li   r16, 24
+        shl  r0, r0, r16
+        or   r47, r47, r0
+        call tok_text
+        li   r1, 65535
+        call put16
+        call flush                      ; the record's tokens go out now (the analyzer waits for a full buffer)
+        jmp  rec_loop
+finish:
+        call flush
+        halt
+
+sink:                                   ; tokbuf[0..r46): write u16 length + bytes
+sink_hit:                               ; (the word cache's entries, unused here)
+sink_miss:
+        li   r20, 65519
+        sub  r20, r20, r46              ; room for 2 + n bytes, and 7 more for the last 8-byte copy?
+        le   r21, r44, r20
+        jnz  r21, te_room
+        call flush
+te_room:
+        stx.16 r43, r46, r44
+        addi r44, r44, 2
+        li   r20, 0
+te_copy:                                ; 8 bytes at a time (unaligned access is defined in Trine)
+        ge   r21, r20, r46
+        jnz  r21, te_done
+        ldx.64 r22, r45, r20
+        add  r23, r44, r20
+        stx.64 r43, r22, r23
+        addi r20, r20, 8
+        jmp  te_copy
+te_done:
+        add  r44, r44, r46
+        li   r46, 0
+        ret
