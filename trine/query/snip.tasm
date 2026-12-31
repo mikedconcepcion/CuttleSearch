@@ -1,0 +1,722 @@
+; CuttleSearch: FTS5's snippet(…, '[', ']', '…', 14) of one text, as a program.
+; From SQLite 3.45.3's ext/fts5/fts5_aux.c: fts5SnippetFunction, fts5SnippetScore, fts5SentenceFinderCb,
+; fts5HighlightCb and the coalesced instance iterator.
+; Built with tokenize.tasm, porter.tasm and uni61_tables.tasm (host/build.sh); it reads no file and no stream.
+;
+; In:  r1 = the work object W, i64 words the host sets before each call (references are objects it put):
+;        0 the text   8 its length   16 the phrases P   24 the output   32 and 144 each token's first byte and
+;       the byte past its last   40 and 152 the hits (a token's place, a query token)   48 how many hits fit
+;       56 and 160 the instances (offset, phrase)   64 sentence starts   72 seen (an i64 per phrase)
+;       80 first bytes (256 bytes: 1 where a query token starts with that byte)   128 how many tokens fit
+;       168 the pairs (8,192 bytes of bits)   176 the triples (4,096 bytes of bits)
+;      A Trine object holds at most 65,534 bytes, so every array is of 16-bit numbers in an object of its own,
+;      and the text is at most 65,400 bytes: its byte offsets fit 16 bits (read back unsigned), and its tokens,
+;      at most half as many, fit the signed 16 bits a load gives.
+;      and the program's own: 88 tokens   96 hits   104 instances   112 sentence starts   120 too many hits
+;      136 the stamp of the last scoring (never reset)
+;      P, i64 words: Q query tokens, NP phrases, each phrase's size in tokens, then four words a query token
+;      (where its bytes start in P, their length, flags: 1 the first of its phrase, 2 a prefix; its phrase), then
+;      the bytes. A phrase's tokens follow one another.
+; Out: r0 = the snippet's length in bytes (it is in the output object), or -1: more hits than fit.
+;
+; Registers: r8 is W while the tokenizer runs (the one it leaves to a program). After it, nothing of the tokenizer
+; is called, and r0-r3, r12, r13, r16-r34, r36-r39, r56-r63 are free; the tokenizer's own (r4-r7, r9-r11, r14,
+; r40-r55) are left alone, and so is r35.
+
+.mem 16777216
+.entry main
+
+main:   mov  r8, r1
+        jnz  r48, ready                 ; registers persist from call to call: the tables are built once
+        call tok_init
+ready:  li   r16, 0
+        st.64 r8, r16, 88
+        st.64 r8, r16, 96
+        st.64 r8, r16, 104
+        st.64 r8, r16, 112
+        st.64 r8, r16, 120
+        ld.64 r40, r8, 0                ; the text is the tokenizer's input buffer, whole
+        li   r41, 0
+        ld.64 r42, r8, 8
+        mov  r47, r42
+        ldx.8 r16, r40, r42             ; The host writes a zero after the text, and the scan's
+        jz   r16, has_z                 ;   loop over a token's bytes stops at it; with a host that writes none the
+        trap 4                          ;   program refuses, it does not answer from old bytes
+has_z:  ld.64 r16, r8, 176              ; The triples' table; with a host that gives none the
+        jnz  r16, fscan                 ;   program refuses
+        trap 5
+fs_end: ld.64 r16, r8, 120
+        jz   r16, inst
+        li   r0, 0
+        addi r0, r0, -1
+        halt
+
+; ---------------------------------------------------------------- a token: its range, a sentence start, its hits
+
+sink:
+sink_hit:
+sink_miss:
+        ld.64 r16, r8, 88               ; p, this token's place
+        ld.64 r17, r8, 128
+        lt   r18, r16, r17
+        jnz  r18, sk_room
+        trap 3                          ; more tokens than the host made room for: it sized that by the text
+sk_room:
+        ld.64 r19, r8, 8                ; the text's length
+        ld.64 r20, r48, 256             ; left at the token's start
+        ld.64 r21, r48, 264             ; 0, or 1 + left before a non-ASCII separator
+        mov  r22, r47
+        jz   r21, sk_end
+        addi r21, r21, -1
+        ge   r23, r21, r20
+        jnz  r23, sk_end                ; an earlier token's separator
+        mov  r22, r21
+sk_end: sub  r20, r19, r20              ; the token's first byte
+        sub  r22, r19, r22              ; just past its last
+        ld.64 r23, r8, 32
+        li   r24, 1
+        shl  r25, r16, r24
+        stx.16 r23, r20, r25
+        ld.64 r23, r8, 144
+        stx.16 r23, r22, r25
+        addi r17, r16, 1
+        st.64 r8, r17, 88
+        jz   r16, sk_first              ; fts5SentenceFinderCb: token 0, or white space after '.' or ':'
+        ld.64 r26, r8, 0
+        addi r27, r20, -1               ; i
+        li   r28, 0                     ; c
+sk_ws:  li   r29, 0
+        lt   r29, r27, r29
+        jnz  r29, sk_wsd
+        ldx.8 r28, r26, r27
+        and  r28, r28, r55
+        li   r29, 32
+        eq   r29, r28, r29
+        jnz  r29, sk_wsn
+        li   r29, 9
+        eq   r29, r28, r29
+        jnz  r29, sk_wsn
+        li   r29, 10
+        eq   r29, r28, r29
+        jnz  r29, sk_wsn
+        li   r29, 13
+        eq   r29, r28, r29
+        jz   r29, sk_wsd
+sk_wsn: addi r27, r27, -1
+        jmp  sk_ws
+sk_wsd: addi r29, r20, -1
+        eq   r29, r27, r29
+        jnz  r29, sk_match              ; no white space before the token
+        li   r29, 46
+        eq   r31, r28, r29
+        li   r29, 58
+        eq   r32, r28, r29
+        or   r31, r31, r32
+        jz   r31, sk_match
+sk_first:
+        ld.64 r26, r8, 64
+        ld.64 r27, r8, 112
+        li   r29, 1
+        shl  r31, r27, r29
+        stx.16 r26, r16, r31
+        addi r27, r27, 1
+        st.64 r8, r27, 112
+sk_match:                               ; which query tokens is this token (or begins with, for a prefix)?
+        jz   r46, sk_all                ; an empty token has no first byte
+        li   r29, 0
+        ldx.8 r30, r45, r29
+        and  r30, r30, r55
+        ld.64 r31, r8, 80
+        ldx.8 r31, r31, r30
+        jz   r31, sk_done
+sk_all: ld.64 r26, r8, 16               ; P
+        ld.64 r27, r26, 0               ; Q
+        ld.64 r28, r26, 8               ; NP
+        li   r29, 3
+        shl  r28, r28, r29
+        addi r28, r28, 16               ; where the query tokens' entries start
+        li   r29, 0                     ; j
+sk_q:   ge   r31, r29, r27
+        jnz  r31, sk_done
+        li   r31, 5
+        shl  r32, r29, r31
+        add  r32, r32, r28              ; its entry
+        addi r33, r32, 8
+        ldx.64 r34, r26, r33            ; its length
+        eq   r37, r34, r46
+        jnz  r37, sk_cmp
+        addi r33, r32, 16
+        ldx.64 r36, r26, r33            ; its flags
+        li   r37, 2
+        and  r37, r36, r37
+        jz   r37, sk_next               ; not a prefix: the lengths must be equal
+        gt   r37, r34, r46
+        jnz  r37, sk_next
+sk_cmp: ldx.64 r33, r26, r32            ; where its bytes start
+        li   r37, 0
+sk_c:   ge   r38, r37, r34
+        jnz  r38, sk_hit
+        add  r38, r33, r37
+        ldx.8 r38, r26, r38
+        ldx.8 r39, r45, r37
+        ne   r38, r38, r39
+        jnz  r38, sk_next
+        addi r37, r37, 1
+        jmp  sk_c
+sk_hit: ld.64 r37, r8, 96
+        ld.64 r38, r8, 48
+        lt   r39, r37, r38
+        jnz  r39, sk_put
+        li   r39, 1
+        st.64 r8, r39, 120              ; more hits than fit: the host is told
+        jmp  sk_done
+sk_put: li   r39, 1
+        shl  r56, r37, r39
+        ld.64 r38, r8, 40
+        stx.16 r38, r16, r56            ; (p, j): by p, then by j
+        ld.64 r38, r8, 152
+        stx.16 r38, r29, r56
+        addi r37, r37, 1
+        st.64 r8, r37, 96
+sk_next:
+        addi r29, r29, 1
+        jmp  sk_q
+sk_done:
+        li   r46, 0
+        li   r47, 0                     ; One token a call; the tokenizer is told the text has ended
+        ret
+
+; ---------------------------------------------------------------- The scan
+; The text is walked here. A token of ASCII token bytes whose first byte, folded, starts no query token is
+; recorded as `sink` would record it (its range, its place, a sentence start) with no folding and no stem:
+; Porter's steps never change a token's first byte, so it cannot be a query token. Nor one whose first
+; two bytes are no pair the host marked (a stem keeps its token's second byte, but for y turned to i).
+; Anything else (a first
+; byte a query token starts with, a byte of 0x80 or more before or inside a token, a token of 32,768 bytes)
+; goes to the tokenizer from the token's first byte, for that one token: r41 is the place in both.
+fscan:
+fs_top: ld.64 r24, r8, 80               ; first bytes
+        ld.64 r25, r8, 32               ; each token's first byte
+        ld.64 r26, r8, 144              ; and the byte past its last
+        ld.64 r27, r8, 168              ; A bit for each pair of first two bytes of a query token
+        ld.64 r28, r8, 128              ; how many tokens fit
+        li   r29, 1
+        ld.64 r36, r8, 88               ; P, the next token's place, stays here while the scan runs
+        ld.64 r39, r8, 176              ; A bit for each (first, second, third byte) of a query token
+        li   r32, 32
+        li   r33, 46
+        li   r34, 58
+        ldc  r37, 32768
+        li   r38, 128
+        ge   r16, r41, r42
+        jnz  r16, fs_end
+fs_s:   ldx.8 r0, r40, r41              ; separators
+        and  r0, r0, r55
+        ldx.8 r17, r9, r0
+        jnz  r17, fs_tok
+        addi r41, r41, 1
+        lt   r16, r41, r42
+        jnz  r16, fs_s
+        jmp  fs_out
+fs_tok: ldx.8 r17, r48, r0
+        jz   r17, fs_gen                ; a byte of 0x80 or more
+        ldx.8 r18, r24, r17
+        jz   r18, fs_own                ; no query token starts with this byte
+        addi r19, r41, 1                ; The pair of the token's first two bytes, folded
+        li   r18, 0                     ; a token of one byte: its second is 0
+        ge   r16, r19, r42
+        jnz  r16, fs_pair
+        ldx.8 r18, r40, r19
+        and  r18, r18, r55
+        li   r16, 128
+        ge   r16, r18, r16
+        jnz  r16, fs_gen                ; a byte of 0x80 or more next
+        ldx.8 r18, r48, r18             ; fs-fold: folded; 0 for a separator
+fs_pair:
+        li   r21, 5
+        shl  r19, r17, r21              ; 32 bytes of bits a first byte
+        li   r21, 3
+        shr  r16, r18, r21
+        add  r19, r19, r16
+        ldx.8 r19, r27, r19
+        li   r21, 7
+        and  r16, r18, r21
+        shr  r19, r19, r16
+        and  r19, r19, r29
+        jz   r19, fs_own                ; fs-pair: no query token has this pair
+        li   r19, 0                     ; The third byte as it is; 0 for a token of one byte
+        jz   r18, fs_tri
+        addi r19, r41, 2                ; fs5-third: in the text, or the zero after it
+        ldx.8 r19, r40, r19
+fs_tri: li   r21, 31                    ; the low five bits of each byte: a letter's case folds, a digit shares a
+        and  r16, r17, r21              ;   letter's bit, and a bit too many only hands a token over
+        li   r22, 10
+        shl  r16, r16, r22
+        and  r23, r18, r21
+        li   r22, 5
+        shl  r23, r23, r22
+        or   r16, r16, r23              ; fs5-second: the second byte's five bits
+        and  r23, r19, r21
+        or   r16, r16, r23
+        li   r22, 3
+        shr  r23, r16, r22
+        ldx.8 r23, r39, r23
+        li   r22, 7
+        and  r16, r16, r22
+        shr  r23, r23, r16
+        and  r23, r23, r29
+        jnz  r23, fs_gen                ; fs5-tri: a query token may be this token
+fs_own: mov  r20, r41                   ; the token's first byte
+fs_t:   addi r41, r41, 1                ; No test of the text's end: the zero after the text is a separator
+        ldx.8 r0, r40, r41
+        and  r0, r0, r55
+        ldx.8 r17, r48, r0
+        jnz  r17, fs_t
+        lt   r16, r0, r38
+        jnz  r16, fs_rec                ; an ASCII separator ends the token
+        mov  r41, r20                   ; fs-back: a byte of 0x80 or more: the tokenizer takes the token whole
+        jmp  fs_gen
+fs_rec: sub  r16, r41, r20
+        lt   r16, r16, r37
+        jnz  r16, fs_fit
+        mov  r41, r20                   ; a token the tokenizer cuts
+        jmp  fs_gen
+fs_fit: lt   r18, r36, r28              ; p, this token's place
+        jnz  r18, fs_room
+        trap 3                          ; more tokens than the host made room for
+fs_room:
+        shl  r19, r36, r29
+        stx.16 r25, r20, r19
+        stx.16 r26, r41, r19
+        jz   r36, fs_first              ; fts5SentenceFinderCb, as in sink
+        addi r21, r20, -1               ; The common cases without the walk back. The byte before the token
+        ldx.8 r22, r40, r21             ;   (as the load gives it: 0x80 and more are not above a space)
+        gt   r23, r22, r32
+        jnz  r23, fs_next               ; above a space: no white space before the token
+        ne   r23, r22, r32
+        jnz  r23, fs_walk               ; fs3-walk: a tab, a line end, 0x80 or more: the walk back says
+        addi r21, r20, -2               ; one space: the byte before it (a token that is not the first has it)
+        ldx.8 r22, r40, r21
+        eq   r23, r22, r33
+        jnz  r23, fs_first              ; fs3-dot: a full stop and a space
+        eq   r23, r22, r34
+        jnz  r23, fs_first              ; fs3-colon: a colon and a space
+        gt   r23, r22, r32
+        jnz  r23, fs_next               ; fs3-two: any other byte above a space: no sentence starts here
+fs_walk:
+        addi r21, r20, -1               ; i
+        li   r22, 0                     ; c
+fs_ws:  li   r23, 0
+        lt   r23, r21, r23
+        jnz  r23, fs_wsd
+        ldx.8 r22, r40, r21
+        and  r22, r22, r55
+        li   r23, 32
+        eq   r23, r22, r23
+        jnz  r23, fs_wsn
+        li   r23, 9
+        eq   r23, r22, r23
+        jnz  r23, fs_wsn
+        li   r23, 10
+        eq   r23, r22, r23
+        jnz  r23, fs_wsn
+        li   r23, 13
+        eq   r23, r22, r23
+        jz   r23, fs_wsd
+fs_wsn: addi r21, r21, -1
+        jmp  fs_ws
+fs_wsd: addi r23, r20, -1
+        eq   r23, r21, r23
+        jnz  r23, fs_next               ; no white space before the token
+        li   r23, 46
+        eq   r30, r22, r23
+        li   r23, 58
+        eq   r31, r22, r23
+        or   r30, r30, r31
+        jz   r30, fs_next
+fs_first:
+        ld.64 r21, r8, 64
+        ld.64 r22, r8, 112
+        shl  r23, r22, r29
+        stx.16 r21, r36, r23            ; fs-sent: a sentence starts at this token
+        addi r22, r22, 1
+        st.64 r8, r22, 112
+fs_next:
+        addi r36, r36, 1
+        lt   r16, r41, r42
+        jnz  r16, fs_s
+fs_out: st.64 r8, r36, 88               ; fs3-end: the tokens' count, written back at the text's end
+        jmp  fs_end
+fs_gen: st.64 r8, r36, 88               ; fs3-put: and before the tokenizer takes a token
+        sub  r47, r42, r41              ; the tokenizer's count of the bytes left
+        call tok_text                   ; one token (sink ends the call), or the text's end
+        jmp  fs_top
+
+; ---------------------------------------------------------------- the phrase instances (xInst), from the hits
+
+inst:   ld.64 r20, r8, 40               ; hits: the token's place
+        ld.64 r12, r8, 152              ; hits: the query token
+        ld.64 r21, r8, 96
+        ld.64 r22, r8, 16               ; P (kept to the end)
+        ld.64 r16, r22, 8
+        li   r17, 3
+        shl  r24, r16, r17
+        addi r24, r24, 16               ; the query tokens' entries
+        ld.64 r25, r8, 56               ; instances: the offset (kept to the end)
+        ld.64 r23, r8, 160              ; instances: the phrase (kept to the end)
+        li   r26, 0                     ; how many (kept to the end)
+        li   r27, 0                     ; h
+in_loop:
+        ge   r16, r27, r21
+        jnz  r16, in_done
+        li   r16, 1
+        shl  r17, r27, r16
+        ldx.16 r28, r20, r17            ; p
+        ldx.16 r29, r12, r17            ; j
+        li   r16, 5
+        shl  r17, r29, r16
+        add  r17, r17, r24
+        addi r18, r17, 16
+        ldx.64 r30, r22, r18            ; flags
+        li   r16, 1
+        and  r16, r30, r16
+        jz   r16, in_next               ; not the first token of a phrase
+        addi r18, r17, 24
+        ldx.64 r31, r22, r18            ; the phrase
+        li   r16, 3
+        shl  r18, r31, r16
+        addi r18, r18, 16
+        ldx.64 r32, r22, r18            ; its size
+        li   r33, 1                     ; t: the phrase's token t must be at p + t
+        addi r34, r27, 1
+in_ver: ge   r16, r33, r32
+        jnz  r16, in_add
+        add  r36, r28, r33
+        add  r37, r29, r33
+in_scan:
+        ge   r16, r34, r21
+        jnz  r16, in_next
+        li   r16, 1
+        shl  r17, r34, r16
+        ldx.16 r38, r20, r17
+        ldx.16 r39, r12, r17
+        gt   r16, r38, r36
+        jnz  r16, in_next
+        lt   r16, r38, r36
+        jnz  r16, in_adv
+        gt   r16, r39, r37
+        jnz  r16, in_next
+        eq   r16, r39, r37
+        jnz  r16, in_found
+in_adv: addi r34, r34, 1
+        jmp  in_scan
+in_found:
+        addi r33, r33, 1
+        addi r34, r34, 1
+        jmp  in_ver
+in_add: li   r16, 1
+        shl  r17, r26, r16
+        stx.16 r25, r28, r17            ; (offset, phrase): by offset, then by phrase
+        stx.16 r23, r31, r17
+        addi r26, r26, 1
+in_next:
+        addi r27, r27, 1
+        jmp  in_loop
+in_done:
+        st.64 r8, r26, 104
+
+; ---------------------------------------------------------------- the best window (fts5SnippetFunction)
+
+        ld.64 r56, r8, 72               ; seen
+        ld.64 r57, r8, 136              ; the stamp
+        ld.64 r58, r8, 88               ; N, the text's tokens
+        ld.64 r59, r8, 64               ; sentence starts
+        ld.64 r60, r8, 112
+        li   r61, 0                     ; the best score
+        li   r62, 0                     ; its first token
+        li   r63, 0                     ; ii
+        li   r27, 0                     ; jj: the last sentence start at or before this instance
+bs_loop:
+        ge   r16, r63, r26
+        jnz  r16, bs_done
+        li   r16, 1
+        shl  r17, r63, r16
+        ldx.16 r28, r25, r17            ; io
+        mov  r1, r28
+        call score
+        sub  r16, r3, r2                ; iAdj = iFirst - (14 - (iLast - iFirst)) / 2, as C divides
+        li   r17, 14
+        sub  r16, r17, r16
+        li   r17, 0
+        lt   r18, r16, r17
+        li   r19, 1
+        jnz  r18, bs_neg
+        shr  r16, r16, r19
+        jmp  bs_adj
+bs_neg: sub  r16, r17, r16
+        shr  r16, r16, r19
+        sub  r16, r17, r16
+bs_adj: sub  r29, r2, r16
+        addi r16, r29, 14
+        le   r16, r16, r58
+        jnz  r16, bs_lo
+        addi r29, r58, -14
+bs_lo:  li   r16, 0
+        ge   r16, r29, r16
+        jnz  r16, bs_cmp
+        li   r29, 0
+bs_cmp: gt   r16, r0, r61
+        jz   r16, bs_sent
+        mov  r61, r0
+        mov  r62, r29
+bs_sent:
+        jz   r60, bs_next
+        li   r16, 14
+        le   r16, r58, r16
+        jnz  r16, bs_next               ; the whole text fits a window
+bs_jj:  addi r16, r60, -1
+        ge   r17, r27, r16
+        jnz  r17, bs_jd
+        addi r17, r27, 1
+        li   r16, 1
+        shl  r17, r17, r16
+        ldx.16 r18, r59, r17
+        gt   r16, r18, r28
+        jnz  r16, bs_jd
+        addi r27, r27, 1
+        jmp  bs_jj
+bs_jd:  li   r16, 1
+        shl  r17, r27, r16
+        ldx.16 r30, r59, r17            ; the sentence's first token
+        lt   r16, r30, r28
+        jz   r16, bs_next
+        mov  r1, r30
+        call score
+        addi r0, r0, 100
+        jnz  r30, bs_s2
+        addi r0, r0, 20                 ; the text's own start: 120
+bs_s2:  gt   r16, r0, r61
+        jz   r16, bs_next
+        mov  r61, r0
+        mov  r62, r30
+bs_next:
+        addi r63, r63, 1
+        jmp  bs_loop
+bs_done:
+        st.64 r8, r57, 136
+
+; ---------------------------------------------------------------- the text of the window (fts5HighlightCb)
+
+        li   r63, 0                     ; the coalesced iterator: next instance; r30 its start (-1: none), r31 its end
+        call ci_next
+        ld.64 r32, r8, 24               ; the output
+        li   r33, 0                     ; its length
+        ld.64 r34, r8, 0                ; the text
+        ld.64 r36, r8, 32               ; each token's first byte
+        ld.64 r21, r8, 144              ; and the byte past its last
+        addi r37, r62, 13               ; the window's last token
+        jz   r62, hl_adv
+        call ellips
+hl_adv: li   r16, 0
+        lt   r16, r30, r16
+        jnz  r16, hl_go
+        ge   r16, r30, r62
+        jnz  r16, hl_go
+        call ci_next
+        jmp  hl_adv
+hl_go:  li   r38, 0                     ; iOff: the text is copied up to here
+        li   r39, 0                     ; bOpen
+        mov  r27, r62                   ; p
+hl_tok: ge   r16, r27, r58
+        jnz  r16, hl_end
+        gt   r16, r27, r37
+        jnz  r16, hl_end
+        li   r16, 1
+        shl  r17, r27, r16
+        ldx.16 r28, r36, r17            ; the token's first byte
+        ldx.16 r29, r21, r17            ; just past its last
+        ldc  r16, 65535                 ; a load sign-extends
+        and  r28, r28, r16
+        and  r29, r29, r16
+        jz   r62, hl_a
+        ne   r16, r27, r62
+        jnz  r16, hl_a
+        mov  r38, r28
+hl_a:   jz   r39, hl_b                  ; open, this token not in the current instance, and text between: close
+        li   r16, 0
+        lt   r16, r30, r16
+        jnz  r16, hl_a2
+        gt   r16, r27, r30
+        jnz  r16, hl_b
+hl_a2:  le   r16, r28, r38
+        jnz  r16, hl_b
+        li   r16, 93
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        li   r39, 0
+hl_b:   ne   r16, r27, r30              ; an instance starts and the highlight is not open
+        jnz  r16, hl_c
+        jnz  r39, hl_c
+        mov  r1, r38
+        mov  r2, r28
+        call ax_text
+        li   r16, 91
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        mov  r38, r28
+        li   r39, 1
+hl_c:   ne   r16, r27, r31              ; an instance ends
+        jnz  r16, hl_d
+        jnz  r39, hl_c2
+        li   r16, 91
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        li   r39, 1
+hl_c2:  mov  r1, r38
+        mov  r2, r29
+        call ax_text
+        mov  r38, r29
+        call ci_next
+hl_d:   ne   r16, r27, r37              ; the window's last token
+        jnz  r16, hl_n
+        jz   r39, hl_d2
+        li   r16, 0
+        lt   r16, r30, r16
+        jnz  r16, hl_d1
+        lt   r16, r27, r30
+        jnz  r16, hl_d1
+        mov  r1, r38
+        mov  r2, r29
+        call ax_text
+        mov  r38, r29
+hl_d1:  li   r16, 93
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        li   r39, 0
+hl_d2:  mov  r1, r38
+        mov  r2, r29
+        call ax_text
+        mov  r38, r29
+hl_n:   addi r27, r27, 1
+        jmp  hl_tok
+hl_end: jz   r39, hl_e2
+        li   r16, 93
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+hl_e2:  addi r16, r58, -1
+        ge   r16, r37, r16
+        jz   r16, hl_ell                ; tokens follow the window
+        mov  r1, r38
+        ld.64 r2, r8, 8
+        call ax_text
+        jmp  hl_fin
+hl_ell: call ellips
+hl_fin: mov  r0, r33
+        halt
+
+; ---------------------------------------------------------------- helpers
+
+score:                                  ; fts5SnippetScore. r1 = the window's first token -> r0 the score,
+        addi r57, r57, 1                ; r2 the first instance's offset (-1: none), r3 the last one's end
+        li   r12, 0                     ; the first instance at or after r1 (they are in order): a binary search
+        mov  r13, r26
+sc_lb:  ge   r16, r12, r13
+        jnz  r16, sc_go
+        add  r17, r12, r13
+        li   r16, 1
+        shr  r17, r17, r16
+        li   r16, 1
+        shl  r18, r17, r16
+        ldx.16 r19, r25, r18
+        lt   r16, r19, r1
+        jz   r16, sc_hi
+        addi r12, r17, 1
+        jmp  sc_lb
+sc_hi:  mov  r13, r17
+        jmp  sc_lb
+sc_go:  addi r13, r1, 14
+        li   r0, 0
+        li   r2, 0
+        addi r2, r2, -1
+        li   r3, 0
+sc_it:  ge   r16, r12, r26
+        jnz  r16, sc_ret
+        li   r16, 1
+        shl  r18, r12, r16
+        ldx.16 r19, r25, r18            ; its offset
+        ge   r16, r19, r13
+        jnz  r16, sc_ret
+        ldx.16 r36, r23, r18            ; its phrase
+        li   r16, 3
+        shl  r37, r36, r16
+        ldx.64 r38, r56, r37
+        eq   r16, r38, r57
+        jnz  r16, sc_one
+        stx.64 r56, r57, r37            ; the phrase's first appearance in this window: 1,000
+        addi r0, r0, 999
+sc_one: addi r0, r0, 1
+        li   r16, 0
+        ge   r16, r2, r16
+        jnz  r16, sc_fst
+        mov  r2, r19
+sc_fst: addi r37, r37, 16
+        ldx.64 r38, r22, r37            ; the phrase's size
+        add  r3, r19, r38
+        addi r12, r12, 1
+        jmp  sc_it
+sc_ret: ret
+
+ci_next:                                ; fts5CInstIterNext: instances that touch or overlap are one
+        li   r30, 0
+        addi r30, r30, -1
+        mov  r31, r30
+ci_l:   ge   r16, r63, r26
+        jnz  r16, ci_r
+        li   r16, 1
+        shl  r17, r63, r16
+        ldx.16 r18, r25, r17
+        ldx.16 r19, r23, r17
+        li   r16, 3
+        shl  r19, r19, r16
+        addi r19, r19, 16
+        ldx.64 r19, r22, r19
+        add  r19, r19, r18
+        addi r19, r19, -1               ; this instance's last token
+        li   r16, 0
+        lt   r16, r30, r16
+        jz   r16, ci_have
+        mov  r30, r18
+        mov  r31, r19
+        jmp  ci_adv
+ci_have:
+        gt   r16, r18, r31
+        jnz  r16, ci_r
+        le   r16, r19, r31
+        jnz  r16, ci_adv
+        mov  r31, r19
+ci_adv: addi r63, r63, 1
+        jmp  ci_l
+ci_r:   ret
+
+ax_text:                                ; append the text's bytes r1..r2; a zero byte ends the piece, as
+        ge   r16, r1, r2                ; sqlite3_mprintf("%.*s") ends it
+        jnz  r16, ax_r
+        ldx.8 r17, r34, r1
+        and  r17, r17, r55
+        jz   r17, ax_r
+        stx.8 r32, r17, r33
+        addi r33, r33, 1
+        addi r1, r1, 1
+        jmp  ax_text
+ax_r:   ret
+
+ellips: li   r16, 226                   ; U+2026
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        li   r16, 128
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        li   r16, 166
+        stx.8 r32, r16, r33
+        addi r33, r33, 1
+        ret

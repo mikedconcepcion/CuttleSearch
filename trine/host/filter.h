@@ -26,9 +26,16 @@ int filter_load(const char *path, uint8_t **rows, size_t *n, char *err, size_t e
  * reply without its line end and its length in *n; NULL when CuttleDB did not start. The text is this module's
  * buffer and lasts until the next call. */
 const char *filter_line(const char *cmd, int *n);
+/* The same into the caller's buffer, so that several threads may ask at once; after the first line only. The length. */
+int filter_line_to(const char *cmd, char *buf, int cap);
 /* Step 4a-4d-2: CuttleDB's engine compiled (1, as always before) or interpreted, said before its first use:
  * compiling it takes longer than one find's work in it. */
 void filter_jit(int on);
+/* 0: CuttleDB's saves do not wait for the disk (cdb_snapshot_sync), for an index that can be made again. */
+void filter_sync(int on);
+/* CuttleDB started now, not at its first line; its engine is compiled on a thread of its own, and lines are
+ * interpreted until it is there (cdb_compile_late): for a small index and a program that ends soon. */
+void filter_early(void);
 /* A thread that used CuttleDB and will not again hands its context to the next that does (cdb_thread_done). */
 void filter_thread_done(void);
 

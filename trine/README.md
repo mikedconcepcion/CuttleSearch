@@ -1,14 +1,14 @@
 # CuttleSearch's engine and server
 
 The engine is written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine), a sandboxed
-virtual machine with a compiler inside. At start, Trine checks its four programs and compiles them to machine code. The
+virtual machine with a compiler inside. At start, Trine checks its five programs and compiles them to machine code. The
 server around them (files, HTTP, worker threads) is C.
 
 | folder | what is in it |
 |---|---|
 | `analyzer/` | words: Unicode 6.1 folding as SQLite's unicode61 does it, and Porter's endings |
 | `index/` | `build` makes the index of a slice of the rows, `merge` joins the slices |
-| `query/` | `qtok` cuts a query into words, `find` ranks the rows |
+| `query/` | `qtok` cuts a query into words, `find` ranks the rows, `snip` cuts a snippet with the found words marked |
 | `host/` | the server in C, its build script and its checks |
 
 ## Build
