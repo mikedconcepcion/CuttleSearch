@@ -7,7 +7,8 @@
 Hand it your documents, from any database or none, and it answers searches over HTTP with the best match first.
 
 Works with any database, best with [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) |
-runs on [Trine](https://github.com/mikedconcepcion/Trine)
+runs on [Trine](https://github.com/mikedconcepcion/Trine) |
+[website and guides](https://mikedconcepcion.github.io/CuttleSearch/)
 
 ## The page was there all along
 
@@ -35,8 +36,8 @@ or if they hold more than about 3 million words. The [limits](#limits) have the 
 
 ## Try it
 
-Take the program for Windows or Linux from the [releases](https://github.com/mikedconcepcion/CuttleSearch/releases), or
-build it ([below](#build)), then:
+Take the program for Windows or Linux from the
+[releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest), unpack it, and run this in its folder:
 
 ```bash
 # 1. your documents, one JSON object a line; only "body" is needed
@@ -49,7 +50,7 @@ END
 python scripts/make_rows.py docs.jsonl docs.rows
 
 # 2. serve them
-trine/build/cuttlesearch-host-nodb docs.rows --http 8787       # in a release's folder: ./cuttlesearch-host-nodb
+./cuttlesearch-host-nodb docs.rows --http 8787       # built from source, it's in trine/build
 
 # 3. search
 curl "http://127.0.0.1:8787/search?q=late+refund+delivery&k=5"
@@ -59,6 +60,10 @@ curl "http://127.0.0.1:8787/search?q=late+refund+delivery&k=5"
 {"query":"late refund delivery","k":5,"index":"default","mode":"bm25","took_ms":0,"total":1,
  "hits":[{"id":1,"score":2.4643,"text":"If your delivery came late, write to us and we refund the shipping."}]}
 ```
+
+To put the box on your site, follow the
+[website search guide](https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/), which has the script that
+reads your pages and the page with the box.
 
 Your documents are in SQLite?
 
@@ -134,27 +139,8 @@ was measured.
 
 ## Build
 
-Any C compiler that speaks C11 (gcc from MSYS2 on Windows, clang on Linux) and Python 3. The checks are in
-[trine/README.md](trine/README.md). On Linux, first name the compiler, with a setting that Trine 1.1.2 leaves out and
-older systems such as Ubuntu 22.04 need:
-
-```bash
-printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE "$@"\n' > trine-cc && chmod +x trine-cc && export CC="$PWD/trine-cc"
-```
-
-Then Trine, and CuttleSearch on it:
-
-```bash
-git clone --branch v1.1.2 https://github.com/mikedconcepcion/Trine
-git clone https://github.com/mikedconcepcion/CuttleSearch
-(cd Trine && ./build.sh)
-cd CuttleSearch/trine
-CS_DB=none TRINE_SRC=../../Trine sh host/build.sh                    # cuttlesearch-host-nodb: no database in it
-TRINE_SRC=../../Trine CDB_SRC=../../CuttleDB/trine sh host/build.sh  # cuttlesearch-host: reads CuttleDB snapshots
-```
-
-The second needs a checkout of [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) beside it. The whole build takes
-about a minute and a half.
+It takes a C compiler, Python 3 and about a minute and a half. [trine/README.md](trine/README.md#build) has the commands
+for Windows and Linux, and the checks.
 
 ## What it's made of
 

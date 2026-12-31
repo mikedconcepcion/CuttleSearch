@@ -13,10 +13,32 @@ server around them (files, HTTP, worker threads) is C.
 
 ## Build
 
-You need Python 3, a C compiler (Windows: MSYS2's mingw64 `gcc`; Linux, x86-64: `clang`) and Trine 1.1.2's source. The
-commands are in the [front page](../README.md#build). `CS_DB=none` leaves CuttleDB out: that program is
-`cuttlesearch-host-nodb`, and what needs a database (`snap:FILE`, `filter=`) is refused by name. Following a CuttleDB
-table (`cuttledb:HOST:PORT/TABLE`) needs a running CuttleDB, and none built in.
+You need Python 3 and a C compiler, MSYS2's mingw64 `gcc` on Windows and `clang` on Linux (x86-64).
+
+On Linux, first name the compiler, with a setting that Trine 1.1.2 leaves out and older systems such as Ubuntu 22.04
+need:
+
+```bash
+printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE "$@"\n' > trine-cc && chmod +x trine-cc && export CC="$PWD/trine-cc"
+```
+
+Then Trine, and CuttleSearch on it:
+
+```bash
+git clone --branch v1.1.2 https://github.com/mikedconcepcion/Trine
+git clone https://github.com/mikedconcepcion/CuttleSearch
+(cd Trine && ./build.sh)
+cd CuttleSearch/trine
+CS_DB=none TRINE_SRC=../../Trine sh host/build.sh                    # cuttlesearch-host-nodb: no database in it
+TRINE_SRC=../../Trine CDB_SRC=../../CuttleDB/trine sh host/build.sh  # cuttlesearch-host: reads CuttleDB snapshots
+```
+
+The second needs a checkout of [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) beside it. The whole build takes
+about a minute and a half.
+
+`CS_DB=none` leaves CuttleDB out: that program is `cuttlesearch-host-nodb`, and what needs a database (`snap:FILE`,
+`filter=`) is refused by name. Following a CuttleDB table (`cuttledb:HOST:PORT/TABLE`) needs a running CuttleDB, and
+none built in.
 
 ## Check
 

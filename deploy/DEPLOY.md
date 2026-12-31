@@ -1,7 +1,8 @@
 # Deploying CuttleSearch
 
-CuttleSearch is one program, `cuttlesearch-host`, and the four small `.tbin` files it reads from its own folder. Build
-them as the [README](../README.md#build) says. There is nothing else to install. This page is about keeping it running
+CuttleSearch is one program, `cuttlesearch-host`, and the four small `.tbin` files it reads from its own folder. Take
+them from the [releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest) or
+[build them](../trine/README.md#build). There is nothing else to install. This page is about keeping it running
 and putting it on the internet safely.
 
 ## 1. Say where the documents are

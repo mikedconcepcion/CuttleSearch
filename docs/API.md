@@ -58,11 +58,10 @@ one of the three is required.
 | `filter` | query string | one of `q`/`match`/`filter` | A Boolean filter expression (see [grammar](#filter-expression-grammar)). URL-encode it: spaces as `+`/`%20`, `"` as `%22`, `=`/`<`/`>` as `%3D`/`%3C`/`%3E`, etc. Decoded server-side; CR/LF, other control bytes, and `\` are stripped (so it can never inject a second command), while quotes and DSL operators are preserved. |
 | `index` | query string | no | Which named collection to search. Selects among the snapshots loaded at boot (e.g. `default`, `b`). Absent, empty, or **unknown** values silently fall back to the default index; the response echoes the `index` that actually answered. The name indexes a fixed in-memory roster — it is never used as a filesystem path, so values like `../index` are harmless and just fall back. |
 | `k`   | query string | no | Max hits to return. Clamped to `[1,100]`; absent/zero/negative/non-numeric defaults to `10`. Leading digits followed by junk are honored (`k=5x` → `5`); any trailing junk is skipped so it never swallows the params that follow it. |
-| `mode`| query string | no | Retrieval mode. `bm25` (default) is live. `vector` and `hybrid` are proven in the reference engine but not yet in the binary → `501`. Any other value → `400`. |
+| `mode`| query string | no | Retrieval mode. `bm25` (default) is live. `vector` and `hybrid` are not supported → `501`. Any other value → `400`. |
 
 Params may appear in any order; unknown params are ignored. `POST` accepts the
-parameters in the query string (request-body parsing is deferred); it behaves
-identically to `GET` in v1.
+parameters in the query string and behaves like `GET`; a request's body is ignored.
 
 **How `q` and `filter` combine:**
 
@@ -128,7 +127,7 @@ predicates (columns are addressed by their ordinal in the indexed table — `0`,
 | `( … )` | Grouping / precedence. |
 
 Predicate values that contain spaces or punctuation must be URL-encoded in the
-request. There is no `NOT` operator yet, and string predicates are exact-match
+request. There is no `NOT` operator, and string predicates are exact-match
 (not substring) — substring/phrase matching is what `q` (BM25) is for. A
 syntactically invalid expression is **not** an error: it simply matches no rows
 (`"total":0,"hits":[]`), keeping the endpoint forgiving for exploratory callers.
