@@ -22,7 +22,7 @@ Liveness probe. No auth, no query.
 
 ```
 $ curl -s http://HOST:8787/health
-{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2"}
+{"status":"ok","service":"cuttlesearch","version":"1.1.0","engine":"Trine 1.1.2"}
 ```
 
 Always `200`. Use this for container/orchestrator health checks.
@@ -30,7 +30,7 @@ Always `200`. Use this for container/orchestrator health checks.
 When an index [follows a CuttleDB table](#data-lifecycle), one more field says how that goes, by index name:
 
 ```
-{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2","follows":{"default":"live"}}
+{"status":"ok","service":"cuttlesearch","version":"1.1.0","engine":"Trine 1.1.2","follows":{"default":"live"}}
 ```
 
 | state | what it means | what searches find |
@@ -236,7 +236,7 @@ its input schema, so an agent can self-configure without hard-coding the API.
 
 ```
 $ curl -s http://HOST:8787/mcp.json
-{"name":"cuttlesearch","version":"1.0.0",
+{"name":"cuttlesearch","version":"1.1.0",
  "description":"Read-only full-text BM25 search over a pre-built index.",
  "tools":[{"name":"search","endpoint":"/search","method":"GET",
            "inputSchema":{"type":"object",

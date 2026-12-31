@@ -80,18 +80,42 @@
 </header>
 
 <div class="frame">
-<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/" aria-current="page">Changelog</a></li></ul></nav>
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/kept/">An index kept beside a database</a></li><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/" aria-current="page">Changelog</a></li></ul></nav>
 <main id="main">
 <p class="copy"><a href="../../docs/changelog.md">This page in Markdown</a></p>
-
+<details class="toc"><summary>On this page</summary><ul><li><a href="#unreleased">[Unreleased]</a></li><li><a href="#110---2026-12-31">[1.1.0] - 2026-12-31</a></li><li><a href="#100---2026-12-31">[1.0.0] - 2026-12-31</a></li><li><a href="#090--2026-06-06">[0.9.0] — 2026-06-06</a></li><li><a href="#080--2026-06-02">[0.8.0] — 2026-06-02</a></li></ul></details>
 <h1 id="changelog">Changelog</h1>
 <p>All notable changes to CuttleSearch are documented here. The format follows
 <a href="https://keepachangelog.com/">Keep a Changelog</a>, and since 1.0.0
 CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).</p>
+<h2 id="unreleased">[Unreleased]</h2>
+<h2 id="110---2026-12-31">[1.1.0] - 2026-12-31</h2>
+<h3 id="fixed">Fixed</h3>
+<ul>
+<li>On Windows the program opens files and folders with names in any script. 1.0.0 answered "cannot open" when a name had
+  letters outside the PC's own code page.</li>
+</ul>
+<h3 id="added">Added</h3>
+<ul>
+<li>An index can be saved and opened again, so that a program starts without building it: <code>--write-index FILE</code>, and
+  <code>idx:FILE</code> in the place of the rows. A damaged file is refused at the start.</li>
+<li>For a program that keeps its texts in CuttleDB and runs <code>cuttlesearch-host</code> itself, five lines on its standard input:
+  the index made again from the database's rows (<code>N</code>) and saved with them (<code>W</code>), rows by their numbers (<code>G</code>), and
+  snippets with the found words marked (<code>P</code>, <code>S</code>). <a href="../../docs/kept/">An index kept beside a database</a> has them with a session to follow.</li>
+<li><code>--db</code> starts the database with the program, not at its first line.</li>
+<li>On Windows the program's file shows its name, version and origin in its Properties.</li>
+</ul>
+<h3 id="changed">Changed</h3>
+<ul>
+<li>The program reads one more file from its folder, <code>snip.tbin</code>. Copy all five <code>.tbin</code> files when you move it.</li>
+<li>The released Linux program has everything linked in and no longer depends on the system's C library. 1.0.0's needed
+  glibc 2.34 or newer.</li>
+<li>It is built with CuttleDB 1.2.0, whose saved files carry a checksum.</li>
+</ul>
 <h2 id="100---2026-12-31">[1.0.0] - 2026-12-31</h2>
 <p>A new engine, written in the assembly language of <a href="https://github.com/mikedconcepcion/Trine">Trine</a>. The HTTP API is
 0.9.0's; how the server is started is new. See <a href="../../docs/upgrading/">Upgrading from 0.9.0</a>.</p>
-<h3 id="added">Added</h3>
+<h3 id="added-1">Added</h3>
 <ul>
 <li><code>match=</code>: phrases and word beginnings (<code>"lazy dog"</code>, <code>"riv"*</code>), several joined by OR.</li>
 <li>Documents from any source: a rows file, and <code>scripts/make_rows.py</code> to make one from JSON lines or an SQLite query.</li>
@@ -102,7 +126,7 @@ CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
 <li>The whole source, the engine included.</li>
 <li>A collection too large for the server (about 3 million words) is refused at the start, with the limit named.</li>
 </ul>
-<h3 id="changed">Changed</h3>
+<h3 id="changed-1">Changed</h3>
 <ul>
 <li><code>q</code> ranks as SQLite's FTS5 does (its bm25, its word rules with Porter's endings), so the order of results can differ.</li>
 <li>The server listens on this machine only unless an address is given, and sends no <code>Access-Control-Allow-Origin</code>
@@ -111,7 +135,7 @@ CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
 <li>The snapshot is named at the start; without one the server stops with a message.</li>
 <li><code>mode=vector</code> and <code>mode=hybrid</code> are still answered with <code>501</code>; the message now says that they are not supported.</li>
 </ul>
-<h3 id="fixed">Fixed</h3>
+<h3 id="fixed-1">Fixed</h3>
 <ul>
 <li>One slow client held up every other. Now up to 256 connections are served side by side, each request within 10 s.</li>
 <li>A parameter after a value longer than its limit was ignored.</li>
@@ -124,7 +148,7 @@ CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
 <h2 id="090--2026-06-06">[0.9.0] — 2026-06-06</h2>
 <p>Search depth release. The HTTP surface stays read-only by construction; this
 cycle widens what a single read-only request can express.</p>
-<h3 id="added-1">Added</h3>
+<h3 id="added-2">Added</h3>
 <ul>
 <li><strong>Content in hits.</strong> Every <code>/search</code> hit now carries the matched document's
   <code>text</code> — the indexed cell, JSON-escaped and snippet-capped (~280 bytes,
@@ -143,7 +167,7 @@ cycle widens what a single read-only request can express.</p>
   actually answered. The name never touches the filesystem, so <code>index=../index</code>
   is harmless — path traversal is structurally impossible.</li>
 </ul>
-<h3 id="changed-1">Changed</h3>
+<h3 id="changed-2">Changed</h3>
 <ul>
 <li>An empty <code>q=</code> supplied alongside a <code>filter</code> is now treated as <em>absent</em> (a
   filter-only request stays valid) rather than rejected.</li>
@@ -161,7 +185,7 @@ cycle widens what a single read-only request can express.</p>
 <p>Initial public release: a read-only HTTP search API in pure OctoASM, shipped as
 a copy-and-run binary (the shared <code>cuttledb-server</code> engine plus the assembled
 <code>cuttlesearch.obin</code> program).</p>
-<h3 id="added-2">Added</h3>
+<h3 id="added-3">Added</h3>
 <ul>
 <li><code>GET /health</code> — liveness probe returning service name and version.</li>
 <li><code>GET</code> / <code>POST /search?q=&lt;query&gt;</code> — BM25 full-text ranking over a pre-built,
@@ -179,7 +203,7 @@ a copy-and-run binary (the shared <code>cuttledb-server</code> engine plus the a
 </main>
 </div>
 <footer>
-<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p>CuttleSearch 1.1.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
 <p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
 <a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
 <a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>

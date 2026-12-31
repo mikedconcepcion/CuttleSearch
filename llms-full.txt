@@ -313,7 +313,7 @@ Liveness probe. No auth, no query.
 
 ```
 $ curl -s http://HOST:8787/health
-{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2"}
+{"status":"ok","service":"cuttlesearch","version":"1.1.0","engine":"Trine 1.1.2"}
 ```
 
 Always `200`. Use this for container/orchestrator health checks.
@@ -321,7 +321,7 @@ Always `200`. Use this for container/orchestrator health checks.
 When an index [follows a CuttleDB table](#data-lifecycle), one more field says how that goes, by index name:
 
 ```
-{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2","follows":{"default":"live"}}
+{"status":"ok","service":"cuttlesearch","version":"1.1.0","engine":"Trine 1.1.2","follows":{"default":"live"}}
 ```
 
 | state | what it means | what searches find |
@@ -527,7 +527,7 @@ its input schema, so an agent can self-configure without hard-coding the API.
 
 ```
 $ curl -s http://HOST:8787/mcp.json
-{"name":"cuttlesearch","version":"1.0.0",
+{"name":"cuttlesearch","version":"1.1.0",
  "description":"Read-only full-text BM25 search over a pre-built index.",
  "tools":[{"name":"search","endpoint":"/search","method":"GET",
            "inputSchema":{"type":"object",
@@ -596,11 +596,100 @@ At the start the table has to be there: the server tries for ten seconds, then s
 
 `index` chooses among the names given at the start; it cannot introduce a new one or point at a file.
 
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/kept/ -->
+
+# An index kept beside a database
+
+Read this when your program keeps its texts in CuttleDB and wants to start without building the index again. It is for
+programs that run `cuttlesearch-host` themselves and talk to it over standard input. The HTTP API ([HTTP API](https://mikedconcepcion.github.io/CuttleSearch/docs/api.md))
+does not have these lines.
+
+The program holds the database and the index in one process. A line `D` changes the database, a line `N` makes the
+index again from its rows, and a line `W` saves that index beside a snapshot of the database. The next start reads both
+files and builds nothing.
+
+## The table
+
+The rows to search are in table 0. CuttleSearch looks at the places of its columns, not at their names:
+
+| column | holds |
+|---|---|
+| 0 | the row's number, a whole number that no other row has |
+| 2, 6 | two short labels, such as a kind and a status. With more than 64 different ones in either, `G` knows no rows |
+| 4 | a whole number of your own, such as a line in a file |
+| 8, 9, 10, 11 | the four texts that are searched: title, part, body, tags |
+
+The other columns are yours. A line of CuttleDB holds 64 KB, so a longer body goes on in table 6: the row's number, the
+piece's number from 1 on, and the piece.
+
+## A session
+
+Start the program with no rows and with `--db`, which starts the database at once: `cuttlesearch-host /dev/null --db`
+(on Windows `NUL`). What you send stands after `>`, and the reply follows.
+
+```
+> D OPEN
+D +OK 0
+> D CREATE 0 notes id:0,ref:0,kind:2,file:2,line:0,checked:2,status:2,flags:2,title:2,part:2,body:2,tags:2
+D +OK 0
+> D INSERT 0 0 1,1,note,kiln.md,1,,,,Kiln,Firing,The kiln fires overnight. Never open it above 80 degrees.,heat
+D +OK 0
+> D INSERT 0 0 2,2,note,clay.md,1,,old,,Clay,Storage,Clay dries in a week\, so wrap it well.,store
+D +OK 1
+> N 0
+N 2
+> M 5 "wrap" OR "overnight"
+R 2 2 ...
+> G 0 2 7
+G 1 2,2,note,clay.md,1,,old,,Clay,Storage,Clay dries in a week\, so wrap it well.,store
+G -
+> P "kiln"
+P 1
+> S 10 GET 0 0 0
+S The [kiln] fires overnight. Never open it above 80 degrees.
+> D SAVE 0 notes.snap
+D +OK 1
+> W 0 notes.csidx	notes.snap
+W ...
+```
+
+The next start reads the index from its file: `cuttlesearch-host idx:notes.csidx --db`.
+
+```
+> D LOAD notes.snap
+D +OK 0
+> M 5 "wrap" OR "overnight"
+R 2 2 ...
+> G 0 1
+G 0 1,1,note,kiln.md,1,,,,Kiln,Firing,The kiln fires overnight. Never open it above 80 degrees.,heat
+```
+
+## The lines
+
+| line | what it does |
+|---|---|
+| `N <handle>` | makes the index again from the rows of that database, on several threads when there are many. Until then searches see the index of before |
+| `W <handle> <file>` TAB `<snapshot>` | saves the index `N` made last. The snapshot must be a `SAVE` of the same rows. A file name holds no tab |
+| `G <handle> <number>...` | a line for each number: the row's place in the table and its columns as `GET` gives them, or `-` when no row has it |
+| `P <match>` | the words and phrases to mark, written as in a line `M` |
+| `S <column> <line>` | a snippet of that column of the row a `GET` returns: at most 14 words, found words in `[ ]`, as SQLite FTS5's `snippet` picks them. A text over 65,400 bytes is refused |
+
+A line that cannot be done is answered `E` and a reason, and the program goes on. `--write-index FILE` saves the
+index of a rows file or a snapshot in the same form, without the rows' numbers, so that a line `G` then says that it
+knows no rows.
+
+## What it does not do
+
+- `W` writes the file in one go. To replace a file that another program may be reading, write a new one and rename it.
+- The file has a checksum, which finds damage and is no signature. Take index files only from where you take programs.
+- `N` reads every row. A table that changes all the time and must be searched as it changes is better followed on a
+  CuttleDB server ([HTTP API](https://mikedconcepcion.github.io/CuttleSearch/docs/api.md#data-lifecycle)).
+
 <!-- https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/ -->
 
 # Deploying CuttleSearch
 
-CuttleSearch is one program, `cuttlesearch-host`, and the four small `.tbin` files it reads from its own folder. Take
+CuttleSearch is one program, `cuttlesearch-host`, and the five small `.tbin` files it reads from its own folder. Take
 them from the [releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest) or
 [build them](https://mikedconcepcion.github.io/CuttleSearch/docs/build.md#build). There is nothing else to install. This page is about keeping it running
 and putting it on the internet safely.
@@ -658,13 +747,13 @@ The unit runs as a user with no rights, on a file system it cannot write. One ha
 ## 4. Docker
 
 ```bash
-docker build -f deploy/Dockerfile -t cuttlesearch:1.0.0 .      # after a Linux build of the README's steps
-docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.0.0
+docker build -f deploy/Dockerfile -t cuttlesearch:1.1.0 .      # after a Linux build of the README's steps
+docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.1.0
 ```
 
 ## 5. On the internet: a proxy in front
 
-CuttleSearch has no TLS, no passwords and no rate limit. [`nginx.conf`](https://github.com/mikedconcepcion/CuttleSearch/blob/v1.0.0/deploy/nginx.conf) is a template that adds them: it
+CuttleSearch has no TLS, no passwords and no rate limit. [`nginx.conf`](https://github.com/mikedconcepcion/CuttleSearch/blob/v1.1.0/deploy/nginx.conf) is a template that adds them: it
 ends TLS, limits each address to 10 searches a second, and passes the rest to `127.0.0.1:8787`. A CDN in front works
 too; search replies can be cached by their address.
 
@@ -735,14 +824,14 @@ tolerance, facets, documents added while it runs, an index on disk.
 # CuttleSearch's engine and server
 
 The engine is written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine), a sandboxed
-virtual machine with a compiler inside. At start, Trine checks its four programs and compiles them to machine code. The
+virtual machine with a compiler inside. At start, Trine checks its five programs and compiles them to machine code. The
 server around them (files, HTTP, worker threads) is C.
 
 | folder | what is in it |
 |---|---|
 | `analyzer/` | words: Unicode 6.1 folding as SQLite's unicode61 does it, and Porter's endings |
 | `index/` | `build` makes the index of a slice of the rows, `merge` joins the slices |
-| `query/` | `qtok` cuts a query into words, `find` ranks the rows |
+| `query/` | `qtok` cuts a query into words, `find` ranks the rows, `snip` cuts a snippet with the found words marked |
 | `host/` | the server in C, its build script and its checks |
 
 ## Build
@@ -842,6 +931,29 @@ Your snapshots open as they are. The text searched is column 0 of the snapshot's
 All notable changes to CuttleSearch are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and since 1.0.0
 CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
+
+## [Unreleased]
+
+## [1.1.0] - 2026-12-31
+
+### Fixed
+- On Windows the program opens files and folders with names in any script. 1.0.0 answered "cannot open" when a name had
+  letters outside the PC's own code page.
+
+### Added
+- An index can be saved and opened again, so that a program starts without building it: `--write-index FILE`, and
+  `idx:FILE` in the place of the rows. A damaged file is refused at the start.
+- For a program that keeps its texts in CuttleDB and runs `cuttlesearch-host` itself, five lines on its standard input:
+  the index made again from the database's rows (`N`) and saved with them (`W`), rows by their numbers (`G`), and
+  snippets with the found words marked (`P`, `S`). [An index kept beside a database](https://mikedconcepcion.github.io/CuttleSearch/docs/kept.md) has them with a session to follow.
+- `--db` starts the database with the program, not at its first line.
+- On Windows the program's file shows its name, version and origin in its Properties.
+
+### Changed
+- The program reads one more file from its folder, `snip.tbin`. Copy all five `.tbin` files when you move it.
+- The released Linux program has everything linked in and no longer depends on the system's C library. 1.0.0's needed
+  glibc 2.34 or newer.
+- It is built with CuttleDB 1.2.0, whose saved files carry a checksum.
 
 ## [1.0.0] - 2026-12-31
 

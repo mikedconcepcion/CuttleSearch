@@ -1,6 +1,6 @@
 # Deploying CuttleSearch
 
-CuttleSearch is one program, `cuttlesearch-host`, and the four small `.tbin` files it reads from its own folder. Take
+CuttleSearch is one program, `cuttlesearch-host`, and the five small `.tbin` files it reads from its own folder. Take
 them from the [releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest) or
 [build them](https://mikedconcepcion.github.io/CuttleSearch/docs/build.md#build). There is nothing else to install. This page is about keeping it running
 and putting it on the internet safely.
@@ -58,13 +58,13 @@ The unit runs as a user with no rights, on a file system it cannot write. One ha
 ## 4. Docker
 
 ```bash
-docker build -f deploy/Dockerfile -t cuttlesearch:1.0.0 .      # after a Linux build of the README's steps
-docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.0.0
+docker build -f deploy/Dockerfile -t cuttlesearch:1.1.0 .      # after a Linux build of the README's steps
+docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.1.0
 ```
 
 ## 5. On the internet: a proxy in front
 
-CuttleSearch has no TLS, no passwords and no rate limit. [`nginx.conf`](https://github.com/mikedconcepcion/CuttleSearch/blob/v1.0.0/deploy/nginx.conf) is a template that adds them: it
+CuttleSearch has no TLS, no passwords and no rate limit. [`nginx.conf`](https://github.com/mikedconcepcion/CuttleSearch/blob/v1.1.0/deploy/nginx.conf) is a template that adds them: it
 ends TLS, limits each address to 10 searches a second, and passes the rest to `127.0.0.1:8787`. A CDN in front works
 too; search replies can be cached by their address.
 

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An index kept beside a database | CuttleSearch</title>
+<meta name="description" content="For a program that keeps its texts in CuttleDB: save the index, start from it, and ask for rows and snippets, line by line.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/kept/">
+<link rel="alternate" type="text/markdown" href="../../docs/kept.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="An index kept beside a database | CuttleSearch">
+<meta property="og:description" content="For a program that keeps its texts in CuttleDB: save the index, start from it, and ask for rows and snippets, line by line.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/kept/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="An index kept beside a database | CuttleSearch">
+<meta name="twitter:description" content="For a program that keeps its texts in CuttleDB: save the index, start from it, and ask for rows and snippets, line by line.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "An index kept beside a database",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/kept/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "An index kept beside a database",
+   "description": "For a program that keeps its texts in CuttleDB: save the index, start from it, and ask for rows and snippets, line by line.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/kept/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/kept/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/kept/" aria-current="page">An index kept beside a database</a></li><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/kept.md">This page in Markdown</a></p>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#the-table">The table</a></li><li><a href="#a-session">A session</a></li><li><a href="#the-lines">The lines</a></li><li><a href="#what-it-does-not-do">What it does not do</a></li></ul></details>
+<h1 id="an-index-kept-beside-a-database">An index kept beside a database</h1>
+<p>Read this when your program keeps its texts in CuttleDB and wants to start without building the index again. It is for
+programs that run <code>cuttlesearch-host</code> themselves and talk to it over standard input. The HTTP API (<a href="../../docs/api/">HTTP API</a>)
+does not have these lines.</p>
+<p>The program holds the database and the index in one process. A line <code>D</code> changes the database, a line <code>N</code> makes the
+index again from its rows, and a line <code>W</code> saves that index beside a snapshot of the database. The next start reads both
+files and builds nothing.</p>
+<h2 id="the-table">The table</h2>
+<p>The rows to search are in table 0. CuttleSearch looks at the places of its columns, not at their names:</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>column</th>
+<th>holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>the row's number, a whole number that no other row has</td>
+</tr>
+<tr>
+<td>2, 6</td>
+<td>two short labels, such as a kind and a status. With more than 64 different ones in either, <code>G</code> knows no rows</td>
+</tr>
+<tr>
+<td>4</td>
+<td>a whole number of your own, such as a line in a file</td>
+</tr>
+<tr>
+<td>8, 9, 10, 11</td>
+<td>the four texts that are searched: title, part, body, tags</td>
+</tr>
+</tbody>
+</table></div>
+<p>The other columns are yours. A line of CuttleDB holds 64 KB, so a longer body goes on in table 6: the row's number, the
+piece's number from 1 on, and the piece.</p>
+<h2 id="a-session">A session</h2>
+<p>Start the program with no rows and with <code>--db</code>, which starts the database at once: <code>cuttlesearch-host /dev/null --db</code>
+(on Windows <code>NUL</code>). What you send stands after <code>&gt;</code>, and the reply follows.</p>
+<pre><code>&gt; D OPEN
+D +OK 0
+&gt; D CREATE 0 notes id:0,ref:0,kind:2,file:2,line:0,checked:2,status:2,flags:2,title:2,part:2,body:2,tags:2
+D +OK 0
+&gt; D INSERT 0 0 1,1,note,kiln.md,1,,,,Kiln,Firing,The kiln fires overnight. Never open it above 80 degrees.,heat
+D +OK 0
+&gt; D INSERT 0 0 2,2,note,clay.md,1,,old,,Clay,Storage,Clay dries in a week\, so wrap it well.,store
+D +OK 1
+&gt; N 0
+N 2
+&gt; M 5 &quot;wrap&quot; OR &quot;overnight&quot;
+R 2 2 ...
+&gt; G 0 2 7
+G 1 2,2,note,clay.md,1,,old,,Clay,Storage,Clay dries in a week\, so wrap it well.,store
+G -
+&gt; P &quot;kiln&quot;
+P 1
+&gt; S 10 GET 0 0 0
+S The [kiln] fires overnight. Never open it above 80 degrees.
+&gt; D SAVE 0 notes.snap
+D +OK 1
+&gt; W 0 notes.csidx   notes.snap
+W ...
+</code></pre>
+<p>The next start reads the index from its file: <code>cuttlesearch-host idx:notes.csidx --db</code>.</p>
+<pre><code>&gt; D LOAD notes.snap
+D +OK 0
+&gt; M 5 &quot;wrap&quot; OR &quot;overnight&quot;
+R 2 2 ...
+&gt; G 0 1
+G 0 1,1,note,kiln.md,1,,,,Kiln,Firing,The kiln fires overnight. Never open it above 80 degrees.,heat
+</code></pre>
+<h2 id="the-lines">The lines</h2>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>line</th>
+<th>what it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>N &lt;handle&gt;</code></td>
+<td>makes the index again from the rows of that database, on several threads when there are many. Until then searches see the index of before</td>
+</tr>
+<tr>
+<td><code>W &lt;handle&gt; &lt;file&gt;</code> TAB <code>&lt;snapshot&gt;</code></td>
+<td>saves the index <code>N</code> made last. The snapshot must be a <code>SAVE</code> of the same rows. A file name holds no tab</td>
+</tr>
+<tr>
+<td><code>G &lt;handle&gt; &lt;number&gt;...</code></td>
+<td>a line for each number: the row's place in the table and its columns as <code>GET</code> gives them, or <code>-</code> when no row has it</td>
+</tr>
+<tr>
+<td><code>P &lt;match&gt;</code></td>
+<td>the words and phrases to mark, written as in a line <code>M</code></td>
+</tr>
+<tr>
+<td><code>S &lt;column&gt; &lt;line&gt;</code></td>
+<td>a snippet of that column of the row a <code>GET</code> returns: at most 14 words, found words in <code>[ ]</code>, as SQLite FTS5's <code>snippet</code> picks them. A text over 65,400 bytes is refused</td>
+</tr>
+</tbody>
+</table></div>
+<p>A line that cannot be done is answered <code>E</code> and a reason, and the program goes on. <code>--write-index FILE</code> saves the
+index of a rows file or a snapshot in the same form, without the rows' numbers, so that a line <code>G</code> then says that it
+knows no rows.</p>
+<h2 id="what-it-does-not-do">What it does not do</h2>
+<ul>
+<li><code>W</code> writes the file in one go. To replace a file that another program may be reading, write a new one and rename it.</li>
+<li>The file has a checksum, which finds damage and is no signature. Take index files only from where you take programs.</li>
+<li><code>N</code> reads every row. A table that changes all the time and must be searched as it changes is better followed on a
+  CuttleDB server (<a href="../../docs/api/#data-lifecycle">HTTP API</a>).</li>
+</ul>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.1.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

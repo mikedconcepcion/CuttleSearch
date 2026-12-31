@@ -80,12 +80,12 @@
 </header>
 
 <div class="frame">
-<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/" aria-current="page">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/" aria-current="page">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/kept/">An index kept beside a database</a></li><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
 <main id="main">
 <p class="copy"><a href="../../docs/deployment.md">This page in Markdown</a></p>
 <details class="toc"><summary>On this page</summary><ul><li><a href="#1-say-where-the-documents-are">1. Say where the documents are</a></li><li><a href="#2-run-it">2. Run it</a></li><li><a href="#3-systemd">3. systemd</a></li><li><a href="#4-docker">4. Docker</a></li><li><a href="#5-on-the-internet-a-proxy-in-front">5. On the internet: a proxy in front</a></li><li><a href="#6-what-it-can-and-cannot-do">6. What it can and cannot do</a></li><li><a href="#before-you-open-it">Before you open it</a></li></ul></details>
 <h1 id="deploying-cuttlesearch">Deploying CuttleSearch</h1>
-<p>CuttleSearch is one program, <code>cuttlesearch-host</code>, and the four small <code>.tbin</code> files it reads from its own folder. Take
+<p>CuttleSearch is one program, <code>cuttlesearch-host</code>, and the five small <code>.tbin</code> files it reads from its own folder. Take
 them from the <a href="https://github.com/mikedconcepcion/CuttleSearch/releases/latest">releases</a> or
 <a href="../../docs/build/#build">build them</a>. There is nothing else to install. This page is about keeping it running
 and putting it on the internet safely.</p>
@@ -126,11 +126,11 @@ services can start in any order: CuttleSearch waits ten seconds for the database
 <p>The unit runs as a user with no rights, on a file system it cannot write. One hardening switch must stay off:
 <code>MemoryDenyWriteExecute</code>, because Trine compiles its programs in memory at the start.</p>
 <h2 id="4-docker">4. Docker</h2>
-<pre><code class="language-bash">docker build -f deploy/Dockerfile -t cuttlesearch:1.0.0 .      # after a Linux build of the README's steps
-docker run --rm --read-only -p 127.0.0.1:8787:8787 -v &quot;$PWD/docs.rows:/data/docs.rows:ro&quot; cuttlesearch:1.0.0
+<pre><code class="language-bash">docker build -f deploy/Dockerfile -t cuttlesearch:1.1.0 .      # after a Linux build of the README's steps
+docker run --rm --read-only -p 127.0.0.1:8787:8787 -v &quot;$PWD/docs.rows:/data/docs.rows:ro&quot; cuttlesearch:1.1.0
 </code></pre>
 <h2 id="5-on-the-internet-a-proxy-in-front">5. On the internet: a proxy in front</h2>
-<p>CuttleSearch has no TLS, no passwords and no rate limit. <a href="https://github.com/mikedconcepcion/CuttleSearch/blob/v1.0.0/deploy/nginx.conf"><code>nginx.conf</code></a> is a template that adds them: it
+<p>CuttleSearch has no TLS, no passwords and no rate limit. <a href="https://github.com/mikedconcepcion/CuttleSearch/blob/v1.1.0/deploy/nginx.conf"><code>nginx.conf</code></a> is a template that adds them: it
 ends TLS, limits each address to 10 searches a second, and passes the rest to <code>127.0.0.1:8787</code>. A CDN in front works
 too; search replies can be cached by their address.</p>
 <p>What the program does for itself: 256 connections side by side, 10 seconds for a request to arrive, 5 seconds for a
@@ -154,7 +154,7 @@ client that stops reading, a request line of 8,192 bytes. So a slow client holds
 </main>
 </div>
 <footer>
-<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p>CuttleSearch 1.1.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
 <p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
 <a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
 <a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>

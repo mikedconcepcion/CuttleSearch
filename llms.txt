@@ -2,7 +2,7 @@
 
 > CuttleSearch is an open-source search server that reads your documents, from any database or none, and answers over HTTP with the best match first.
 
-The current version is 1.0.0. It runs on Windows and Linux (x86-64) and is made by The CuttleSearch Authors under Apache-2.0. It needs no database; CuttleDB is the one whose tables it can follow live.
+The current version is 1.1.0. It runs on Windows and Linux (x86-64) and is made by The CuttleSearch Authors under Apache-2.0. It needs no database; CuttleDB is the one whose tables it can follow live.
 
 Before you write code against it: a request is `GET /search?q=words&k=10` and the reply is JSON with `hits`, each an `id`, a `score` and a `text`; no request can write; any of the words matches, best first; there is no typo tolerance and no vector search; a collection holds about 3 million words, in memory.
 
@@ -15,6 +15,7 @@ Before you write code against it: a request is `GET /search?q=words&k=10` and th
 
 ## Look closer
 
+- [An index kept beside a database](https://mikedconcepcion.github.io/CuttleSearch/docs/kept.md): For a program that keeps its texts in CuttleDB: save the index, start from it, and ask for rows and snippets, line by line.
 - [Benchmarks](https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks.md): CuttleSearch timed beside Tantivy and Meilisearch on one machine, with the cases it loses and how each was measured.
 - [Build from source](https://mikedconcepcion.github.io/CuttleSearch/docs/build.md): How to build CuttleSearch from source on Windows and Linux, how its engine is laid out, and how to run its checks.
 - [Upgrading from 0.9.0](https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading.md): What a CuttleSearch 0.9.0 user has to change for 1.0.0, and what may look different in the results.
