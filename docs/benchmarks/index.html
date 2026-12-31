@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the speeds were measured | CuttleSearch</title>
+<meta name="description" content="CuttleSearch timed beside Tantivy and Meilisearch on one machine, with the cases it loses and how each was measured.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks/">
+<link rel="alternate" type="text/markdown" href="../../docs/benchmarks.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="How the speeds were measured | CuttleSearch">
+<meta property="og:description" content="CuttleSearch timed beside Tantivy and Meilisearch on one machine, with the cases it loses and how each was measured.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="How the speeds were measured | CuttleSearch">
+<meta name="twitter:description" content="CuttleSearch timed beside Tantivy and Meilisearch on one machine, with the cases it loses and how each was measured.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Benchmarks",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "How the speeds were measured",
+   "description": "CuttleSearch timed beside Tantivy and Meilisearch on one machine, with the cases it loses and how each was measured.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/" aria-current="page">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/benchmarks.md">This page in Markdown</a></p>
+
+<h1 id="how-the-speeds-were-measured">How the speeds were measured</h1>
+<p>One machine: Ryzen 5 4600G (6 cores), 32 GB, Windows 11, power plan "High performance". Each comparison ran in one
+sitting with the sides in turn, five rounds unless said otherwise, and the figures are medians. Under 1 in the column
+"over" means CuttleSearch was faster. The passages are private documents, so the drivers are not in this repository:
+take the figures as one careful measurement on one machine, and measure on your own documents before deciding.</p>
+<h2 id="against-tantivy-0250-in-process-2026-12-30">Against Tantivy 0.25.0, in process (2026-12-30)</h2>
+<p>60,000 passages, the ten best rows, microseconds a query. Both answer the same questions, and every
+answer was checked against an exact ranking by its own rules (Tantivy rounds the length of a document).</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th></th>
+<th>CuttleSearch</th>
+<th>Tantivy</th>
+<th>over</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>three words, never searched before</td>
+<td>121</td>
+<td>75.2</td>
+<td><strong>1.62</strong></td>
+</tr>
+<tr>
+<td>a rare word, never searched before</td>
+<td>5.54</td>
+<td>2.95</td>
+<td><strong>1.88</strong></td>
+</tr>
+<tr>
+<td>a common word, never searched before</td>
+<td>94.2</td>
+<td>63.7</td>
+<td><strong>1.48</strong></td>
+</tr>
+<tr>
+<td>three words, again</td>
+<td>59.4</td>
+<td>74.4</td>
+<td>0.80</td>
+</tr>
+<tr>
+<td>a rare word, again</td>
+<td>1.80</td>
+<td>3.02</td>
+<td>0.59</td>
+</tr>
+<tr>
+<td>a common word, again</td>
+<td>1.29</td>
+<td>63.6</td>
+<td>0.02</td>
+</tr>
+<tr>
+<td>building the index, ms</td>
+<td>180</td>
+<td>296</td>
+<td>0.61</td>
+</tr>
+</tbody>
+</table></div>
+<p>CuttleSearch keeps the scores of a word it has met, so a word searched again costs less; Tantivy computes them each
+time. Tantivy's index lives on disk and can be far larger than memory; this one cannot.</p>
+<h2 id="against-meilisearch-1601-over-http-2026-12-26-an-earlier-build-of-100s-engine">Against Meilisearch 1.60.1, over HTTP (2026-12-26, an earlier build of 1.0.0's engine)</h2>
+<p>Two collections; one client, a new connection a request; milliseconds. Meilisearch with its default settings.</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th></th>
+<th>CuttleSearch</th>
+<th>Meilisearch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the smaller collection: half of the searches within</td>
+<td>0.95</td>
+<td>3.19</td>
+</tr>
+<tr>
+<td>99 of 100 within</td>
+<td>2.44</td>
+<td>8.28</td>
+</tr>
+<tr>
+<td>the larger collection: half of the searches within</td>
+<td>3.57</td>
+<td>8.10</td>
+</tr>
+<tr>
+<td>99 of 100 within</td>
+<td>8.20</td>
+<td>40.73</td>
+</tr>
+<tr>
+<td>most memory used, smaller and larger</td>
+<td>26 MB, 132 MB</td>
+<td>454 MB, 1,003 MB</td>
+</tr>
+<tr>
+<td>requests a second, 8 clients, smaller and larger</td>
+<td>1,654, 328</td>
+<td>1,642, 249</td>
+</tr>
+</tbody>
+</table></div>
+<p>Over one kept connection Meilisearch's halves are 2.55 and 7.06 ms. It does much more than this program: typo
+tolerance, facets, documents added while it runs, an index on disk.</p>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

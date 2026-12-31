@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploying CuttleSearch</title>
+<meta name="description" content="How to keep CuttleSearch running with systemd or Docker, and put it on the internet behind nginx with TLS and a rate limit.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/">
+<link rel="alternate" type="text/markdown" href="../../docs/deployment.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="Deploying CuttleSearch">
+<meta property="og:description" content="How to keep CuttleSearch running with systemd or Docker, and put it on the internet behind nginx with TLS and a rate limit.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Deploying CuttleSearch">
+<meta name="twitter:description" content="How to keep CuttleSearch running with systemd or Docker, and put it on the internet behind nginx with TLS and a rate limit.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Running it on a server",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "Deploying CuttleSearch",
+   "description": "How to keep CuttleSearch running with systemd or Docker, and put it on the internet behind nginx with TLS and a rate limit.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/" aria-current="page">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/deployment.md">This page in Markdown</a></p>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#1-say-where-the-documents-are">1. Say where the documents are</a></li><li><a href="#2-run-it">2. Run it</a></li><li><a href="#3-systemd">3. systemd</a></li><li><a href="#4-docker">4. Docker</a></li><li><a href="#5-on-the-internet-a-proxy-in-front">5. On the internet: a proxy in front</a></li><li><a href="#6-what-it-can-and-cannot-do">6. What it can and cannot do</a></li><li><a href="#before-you-open-it">Before you open it</a></li></ul></details>
+<h1 id="deploying-cuttlesearch">Deploying CuttleSearch</h1>
+<p>CuttleSearch is one program, <code>cuttlesearch-host</code>, and the four small <code>.tbin</code> files it reads from its own folder. Take
+them from the <a href="https://github.com/mikedconcepcion/CuttleSearch/releases/latest">releases</a> or
+<a href="../../docs/build/#build">build them</a>. There is nothing else to install. This page is about keeping it running
+and putting it on the internet safely.</p>
+<h2 id="1-say-where-the-documents-are">1. Say where the documents are</h2>
+<p>The index comes from a file you prepare beforehand, or from a CuttleDB table that the server follows. No request can
+change it.</p>
+<ul>
+<li><strong>From your own documents:</strong> <code>python scripts/make_rows.py docs.jsonl docs.rows</code> (JSON lines, or an SQLite query).</li>
+<li><strong>From a CuttleDB table, live:</strong> no file. The source is <code>cuttledb:127.0.0.1:7780/notes</code>, and the index is made again
+  when the table changes (<a href="../../docs/api/#data-lifecycle">how</a>).</li>
+<li><strong>From CuttleDB, as a file:</strong> a snapshot. Column 0 of its first table is the text; the other columns can be used in <code>filter=</code>.</li>
+</ul>
+<pre><code class="language-bash">cuttledb-server --port 7780 &amp;
+printf 'OPEN\nCREATE 0 docs body:2,kind:2,year:0\nINSERT 0 0 the quick brown fox,news,2024\nINSERT 0 0 a lazy dog\\, by the river,blog,2025\nSAVE 0 index.snap\nCLOSE 0\n' \
+  | nc 127.0.0.1 7780
+</code></pre>
+<p>A comma inside a text is written <code>\,</code>. The column types are numbers: 0 a whole number, 2 text.</p>
+<p>To update a file's index, make the new file, then start the service again. For no pause at all, start a second one on
+another port, wait for its <code>/health</code>, and move the proxy over. A followed table needs none of this.</p>
+<h2 id="2-run-it">2. Run it</h2>
+<pre><code class="language-bash">cuttlesearch-host docs.rows --http 8787                        # this machine only
+cuttlesearch-host snap:index.snap --http 0.0.0.0:8787          # every address: only behind a proxy or a firewall
+cuttlesearch-host docs.rows --http 8787 --index posts=posts.rows
+CUTTLEDB_TOKEN=... cuttlesearch-host cuttledb:127.0.0.1:7780/notes --http 8787      # a table; a password if it has one
+</code></pre>
+<p>It prints <code>ready</code> with the number of rows and then <code>listening 127.0.0.1 8787</code>.</p>
+<h2 id="3-systemd">3. systemd</h2>
+<pre><code class="language-bash">sudo useradd --system --no-create-home cuttle
+sudo install -d /opt/cuttlesearch
+sudo install -m755 trine/build/cuttlesearch-host-nodb /opt/cuttlesearch/cuttlesearch-host
+sudo install -m644 trine/build/*.tbin docs.rows /opt/cuttlesearch/
+sudo cp deploy/cuttlesearch.service /etc/systemd/system/
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now cuttlesearch
+</code></pre>
+<p>To follow a CuttleDB table, name it in <code>ExecStart</code> in place of <code>docs.rows</code>. A password goes in a file that only root can
+read, holding the line <code>CUTTLEDB_TOKEN=...</code>, and the unit names it with <code>EnvironmentFile=/etc/cuttlesearch.env</code>. The two
+services can start in any order: CuttleSearch waits ten seconds for the database, then ends, and systemd starts it again.</p>
+<p>The unit runs as a user with no rights, on a file system it cannot write. One hardening switch must stay off:
+<code>MemoryDenyWriteExecute</code>, because Trine compiles its programs in memory at the start.</p>
+<h2 id="4-docker">4. Docker</h2>
+<pre><code class="language-bash">docker build -f deploy/Dockerfile -t cuttlesearch:1.0.0 .      # after a Linux build of the README's steps
+docker run --rm --read-only -p 127.0.0.1:8787:8787 -v &quot;$PWD/docs.rows:/data/docs.rows:ro&quot; cuttlesearch:1.0.0
+</code></pre>
+<h2 id="5-on-the-internet-a-proxy-in-front">5. On the internet: a proxy in front</h2>
+<p>CuttleSearch has no TLS, no passwords and no rate limit. <a href="https://github.com/mikedconcepcion/CuttleSearch/blob/v1.0.0/deploy/nginx.conf"><code>nginx.conf</code></a> is a template that adds them: it
+ends TLS, limits each address to 10 searches a second, and passes the rest to <code>127.0.0.1:8787</code>. A CDN in front works
+too; search replies can be cached by their address.</p>
+<p>What the program does for itself: 256 connections side by side, 10 seconds for a request to arrive, 5 seconds for a
+client that stops reading, a request line of 8,192 bytes. So a slow client holds its own connection and no other's.</p>
+<p>Pages of another site can read the replies only with <code>--allow-origin https://that.site</code> (or <code>any</code>).</p>
+<h2 id="6-what-it-can-and-cannot-do">6. What it can and cannot do</h2>
+<ul>
+<li><strong>No request writes, loads or starts anything.</strong> The files and tables are named on the command line, and CuttleSearch
+  only reads them.</li>
+<li>The query is cleaned of control bytes, <code>"</code> and <code>\</code> (<code>q</code>) before it is used or sent back.</li>
+<li>Everything in the index can be found by whoever can reach the port. Put in it only what they may read.</li>
+</ul>
+<h2 id="before-you-open-it">Before you open it</h2>
+<ul>
+<li>[ ] The port is reachable only through the proxy (the default address does that on one machine).</li>
+<li>[ ] TLS, and a rate limit, at the proxy; a key there if the data is not public.</li>
+<li>[ ] A user with no rights, a read-only file system.</li>
+<li>[ ] <code>/health</code> watched, and its <code>follows</code> field too if a table is followed.</li>
+</ul>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

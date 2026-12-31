@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CuttleSearch: a search box that finds the page, in one small program</title>
+<meta name="description" content="CuttleSearch is an open-source search server that reads your documents, from any database or none, and answers over HTTP with the best match first.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/">
+<link rel="alternate" type="text/markdown" href="index.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="CuttleSearch: a search box that finds the page, in one small program">
+<meta property="og:description" content="CuttleSearch is an open-source search server that reads your documents, from any database or none, and answers over HTTP with the best match first.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="CuttleSearch: a search box that finds the page, in one small program">
+<meta name="twitter:description" content="CuttleSearch is an open-source search server that reads your documents, from any database or none, and answers over HTTP with the best match first.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "SoftwareApplication",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch",
+   "name": "CuttleSearch",
+   "description": "CuttleSearch is an open-source search server that reads your documents, from any database or none, and answers over HTTP with the best match first.",
+   "applicationCategory": "DeveloperApplication",
+   "applicationSubCategory": "Search server",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/",
+   "softwareVersion": "1.0.0",
+   "dateModified": "2026-12-31",
+   "downloadUrl": "https://github.com/mikedconcepcion/CuttleSearch/releases/latest",
+   "isAccessibleForFree": true,
+   "operatingSystem": "Windows x86-64, Linux x86-64",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0",
+   "sameAs": [
+    "https://github.com/mikedconcepcion/CuttleSearch"
+   ],
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+   }
+  },
+  {
+   "@type": "WebSite",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#site",
+   "name": "CuttleSearch",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/",
+   "inLanguage": "en"
+  },
+  {
+   "@type": "FAQPage",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#faq",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "Is CuttleSearch free and open source?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. CuttleSearch is open source under Apache-2.0, for commercial use too, and since 1.0.0 the whole source is public, the engine included."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does CuttleSearch need a database?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. It reads a file made from JSON lines or from an SQLite query, and rows from any other database can be written as JSON lines. CuttleDB is the one database whose tables it can follow while they change."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can I use CuttleSearch on a static website?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes, if you have a machine that can run a program. The website stays static, and its search page asks CuttleSearch over HTTP. A host that only hands out files, such as GitHub Pages, can't run the search server itself."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What is the difference between CuttleSearch and Meilisearch?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Meilisearch does more: it forgives typing mistakes, has facets and takes new documents while it runs. CuttleSearch only answers searches. In our timings of two collections it answered a single visitor faster and used far less memory, 26 MB against 454 on the smaller one."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does CuttleSearch forgive spelling mistakes?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. It knows English word endings, so foxes finds fox, and it can search for the beginning of a word. A misspelled word finds nothing."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can someone change or delete my documents through CuttleSearch?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No request writes a file, changes the index or starts a program. Whoever can reach the server can search everything in the index, so put in it only what they may read."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can an AI agent use CuttleSearch?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. An agent calls /search over HTTP and gets JSON. The server describes itself at /llms.txt and /mcp.json, and the agent can't change anything through it."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How many documents can CuttleSearch hold?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "About 3 million words in all, some 18 MB of text, and 180,000 different words in one collection. A server holds up to 9 collections."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Which systems does CuttleSearch run on?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Windows and Linux on x86-64 processors. macOS and ARM are not tested."
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
+</head>
+<body class="home">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="./"><img src="icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="guides/website-search/">Website search</a>
+<a href="docs/api/">HTTP API</a>
+<a href="#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="guides/website-search/">Website search guide</a></li><li><a href="docs/api/">HTTP API</a></li><li><a href="docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="docs/benchmarks/">Benchmarks</a></li><li><a href="docs/build/">Build from source</a></li><li><a href="docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+
+
+<section class="hero">
+<div>
+<h1>A search box that finds the page, in one small program.</h1>
+<p>Hand CuttleSearch your documents, from any database or none, and it answers searches over HTTP with the best match
+first.</p>
+<p class="go"><a class="button" href="#try">Try it</a> <a href="guides/website-search/">Put it on your website</a></p>
+</div>
+<pre><code><span class="c"># somebody types</span>
+late refund delivery
+
+<span class="c"># and gets, best match first</span>
+If your <b>delivery</b> came <b>late</b>, write
+to us and we <b>refund</b> the shipping.</code></pre>
+</section>
+<h2 id="what-is-cuttlesearch">What is CuttleSearch?</h2>
+<p><strong>CuttleSearch</strong> is an open-source search server in one program. It reads your documents when it starts, builds an index
+of their words in memory, and answers searches over HTTP as JSON, the likeliest document first. It can't change
+anything, because no request writes a file or touches the index.</p>
+<p>It exists because of the page that was there all along. Someone types <em>late refund delivery</em> into the search box on your
+site and gets nothing, although you wrote the page that answers it last spring. Your page says "delivery" in one
+paragraph and "refund" in another, and the box was looking for those three words in a row.</p>
+<p>The usual cure is a search server with a machine of its own, settings to learn and a job that keeps feeding it copies.
+That's a lot of furniture for one box.</p>
+<h2 id="who-is-it-for">Who is it for?</h2>
+<ul>
+<li><strong>Websites and documentation</strong> that need a search box, with nobody keen to rent one. The
+  <a href="guides/website-search/">guide</a> has the whole of it, down to the page with the box.</li>
+<li><strong>Apps that have a database already</strong>, whichever it is, with a text search that isn't good enough.</li>
+<li><strong>AI agents</strong> that look things up in your documents and must not be able to change them.</li>
+<li><strong>Private documents.</strong> They stay on the machine you run this on, and the program calls no one but the CuttleDB you
+  point it at, if you do.</li>
+</ul>
+<h2 id="when-should-you-choose-something-else">When should you choose something else?</h2>
+<p>Choose another tool if your visitors misspell a lot, since a word has to be spelled as the page spells it. The same goes
+for documents that aren't in English, because word endings follow English rules, and for more than about 3 million words
+of text. <a href="#limits">Every limit is below</a>.</p>
+<h2 id="try">Try it</h2>
+<p>Take the program for Windows or Linux from the
+<a href="https://github.com/mikedconcepcion/CuttleSearch/releases/latest">releases</a>, unpack it, and run this in its folder:</p>
+<pre><code class="language-bash"># 1. your documents, one JSON object a line; only &quot;body&quot; is needed
+cat &gt; docs.jsonl &lt;&lt;'END'
+{&quot;id&quot;: 1, &quot;title&quot;: &quot;Returns&quot;, &quot;body&quot;: &quot;If your delivery came late, write to us and we refund the shipping.&quot;}
+{&quot;id&quot;: 2, &quot;title&quot;: &quot;Opening hours&quot;, &quot;body&quot;: &quot;We are open from nine to six, and on Saturdays until noon.&quot;}
+{&quot;id&quot;: 3, &quot;title&quot;: &quot;Gift cards&quot;, &quot;body&quot;: &quot;A gift card is good for two years.&quot;, &quot;tags&quot;: [&quot;gifts&quot;]}
+{&quot;id&quot;: 4, &quot;title&quot;: &quot;Repairs&quot;, &quot;body&quot;: &quot;Bring the bicycle in and we look at it the same day.&quot;}
+END
+python scripts/make_rows.py docs.jsonl docs.rows
+
+# 2. serve them
+./cuttlesearch-host-nodb docs.rows --http 8787       # built from source, it's in trine/build
+
+# 3. search
+curl &quot;http://127.0.0.1:8787/search?q=late+refund+delivery&amp;k=5&quot;
+</code></pre>
+<pre><code class="language-json">{&quot;query&quot;:&quot;late refund delivery&quot;,&quot;k&quot;:5,&quot;index&quot;:&quot;default&quot;,&quot;mode&quot;:&quot;bm25&quot;,&quot;took_ms&quot;:0,&quot;total&quot;:1,
+ &quot;hits&quot;:[{&quot;id&quot;:1,&quot;score&quot;:2.4643,&quot;text&quot;:&quot;If your delivery came late, write to us and we refund the shipping.&quot;}]}
+</code></pre>
+<p>Your documents are in SQLite? A query's five columns do instead of the first file:</p>
+<pre><code class="language-bash">python scripts/make_rows.py --sqlite app.db &quot;SELECT id, title, '', body, tags FROM posts&quot; docs.rows
+</code></pre>
+<h2 id="follow">Follow a database table</h2>
+<p>If your documents live in <a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a> 1.1.0 or later, there's no file to
+make, because you can name the table itself:</p>
+<pre><code class="language-bash">cuttlesearch-host-nodb cuttledb:127.0.0.1:7780/notes --http 8787
+</code></pre>
+<p>From then on the search box keeps up with the table. When you insert a row, change one or delete one, searches show it
+a moment later, in about 0.2 seconds with 5,000 rows of 100 words each and 0.6 with 20,000. People go on searching while
+the new index is made, and if the database goes away, the last index answers until it's back (<code>/health</code> says so).</p>
+<p>CuttleSearch works with any database, and best with CuttleDB, the one whose tables it can follow. The
+<a href="docs/api/#data-lifecycle">options for a table</a> cover other column names and a condition on the rows.</p>
+<h2 id="speed">How fast is it?</h2>
+<p>Timed beside two strong tools on one desktop PC:</p>
+<ul>
+<li>Against Meilisearch over HTTP on two collections, half of the searches took 0.95 ms or less against 3.19, and 3.57
+  against 8.10; memory 26 MB against 454, and 132 against 1,003. Meilisearch does more: typo tolerance, facets, updates
+  while it runs.</li>
+<li>Against Tantivy in process, a search never seen before takes 1.5 to 1.9 times as long; a repeated one 0.02 to 0.80 of
+  the time.</li>
+<li>It ranks as SQLite's FTS5 ranks, by the same bm25 and word rules, and is checked against it.</li>
+<li>It starts, builds its index of a few documents and answers in about 20 ms; the index of a large collection takes
+  longer, since it is built at each start.</li>
+</ul>
+<p><a href="docs/benchmarks/">Every figure, and how it was measured</a>, is on a page of its own.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li><strong>The index lives in memory and is made whole.</strong> From a file it is made at start, so new documents mean a new file and
+  a restart, while a CuttleDB table's is made again after each change, beside the one that answers.</li>
+<li>About 3 million words in all (some 18 MB of text) and 180,000 different words a collection. Past that it refuses to
+  start and says which limit it was.</li>
+<li>Full-text search only: no typo tolerance, no synonyms, English word endings only (Porter's rules), no vector search.
+  <code>mode=vector</code> and <code>mode=hybrid</code> answer 501, as in 0.9.</li>
+<li>256 connections at once, a request within 10 seconds, a request line of 8,192 bytes, 100 results.</li>
+<li>No TLS, passwords or rate limits of its own: put nginx or a CDN in front on the public internet.</li>
+<li>A word found in half of the documents or more weighs almost nothing, as in FTS5: its score prints as <code>0.0000</code>.</li>
+</ul>
+<h2 id="how-does-it-work">How does it work?</h2>
+<p>The engine is written in the assembly language of <a href="https://github.com/mikedconcepcion/Trine">Trine</a>, a sandboxed virtual
+machine that compiles it to machine code at start. The program around it, which reads files and speaks HTTP, is C. Words
+are cut and ranked by the rules of SQLite's FTS5, and the engine's answers are checked against it.</p>
+<h2 id="faq">Questions people ask</h2>
+<h3 id="is-cuttlesearch-free-and-open-source">Is CuttleSearch free and open source?</h3>
+<p>Yes. CuttleSearch is open source under Apache-2.0, for commercial use too, and since 1.0.0 the whole source is public, the engine included.</p>
+<h3 id="does-cuttlesearch-need-a-database">Does CuttleSearch need a database?</h3>
+<p>No. It reads a file made from JSON lines or from an SQLite query, and rows from any other database can be written as JSON lines. CuttleDB is the one database whose tables it can follow while they change.</p>
+<h3 id="can-i-use-cuttlesearch-on-a-static-website">Can I use CuttleSearch on a static website?</h3>
+<p>Yes, if you have a machine that can run a program. The website stays static, and its search page asks CuttleSearch over HTTP. A host that only hands out files, such as GitHub Pages, can't run the search server itself.</p>
+<h3 id="what-is-the-difference-between-cuttlesearch-and-meilisearch">What is the difference between CuttleSearch and Meilisearch?</h3>
+<p>Meilisearch does more: it forgives typing mistakes, has facets and takes new documents while it runs. CuttleSearch only answers searches. In our timings of two collections it answered a single visitor faster and used far less memory, 26 MB against 454 on the smaller one.</p>
+<h3 id="does-cuttlesearch-forgive-spelling-mistakes">Does CuttleSearch forgive spelling mistakes?</h3>
+<p>No. It knows English word endings, so foxes finds fox, and it can search for the beginning of a word. A misspelled word finds nothing.</p>
+<h3 id="can-someone-change-or-delete-my-documents-through-cuttlesearch">Can someone change or delete my documents through CuttleSearch?</h3>
+<p>No request writes a file, changes the index or starts a program. Whoever can reach the server can search everything in the index, so put in it only what they may read.</p>
+<h3 id="can-an-ai-agent-use-cuttlesearch">Can an AI agent use CuttleSearch?</h3>
+<p>Yes. An agent calls /search over HTTP and gets JSON. The server describes itself at /llms.txt and /mcp.json, and the agent can't change anything through it.</p>
+<h3 id="how-many-documents-can-cuttlesearch-hold">How many documents can CuttleSearch hold?</h3>
+<p>About 3 million words in all, some 18 MB of text, and 180,000 different words in one collection. A server holds up to 9 collections.</p>
+<h3 id="which-systems-does-cuttlesearch-run-on">Which systems does CuttleSearch run on?</h3>
+<p>Windows and Linux on x86-64 processors. macOS and ARM are not tested.</p>
+<h2 id="agents">For AI agents and coding assistants</h2>
+<p>Every page here has a plain Markdown copy, and links to it. <a href="llms.txt">llms.txt</a> lists them all with a line on each, and
+<a href="llms-full.txt">llms-full.txt</a> is the whole documentation in one file. A running server describes itself too, at
+<code>/llms.txt</code> and <code>/mcp.json</code>.</p>
+<p class="copy"><a href="index.md">This page in Markdown</a></p>
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="llms.txt">llms.txt</a> <a href="llms-full.txt">llms-full.txt</a>
+<a href="sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

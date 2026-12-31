@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CuttleSearch HTTP API</title>
+<meta name="description" content="Every address, parameter, reply and error of CuttleSearch&#x27;s read-only HTTP API, and where its index comes from.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/api/">
+<link rel="alternate" type="text/markdown" href="../../docs/api.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="CuttleSearch HTTP API">
+<meta property="og:description" content="Every address, parameter, reply and error of CuttleSearch&#x27;s read-only HTTP API, and where its index comes from.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/api/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="CuttleSearch HTTP API">
+<meta name="twitter:description" content="Every address, parameter, reply and error of CuttleSearch&#x27;s read-only HTTP API, and where its index comes from.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "HTTP API",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/api/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "CuttleSearch HTTP API",
+   "description": "Every address, parameter, reply and error of CuttleSearch's read-only HTTP API, and where its index comes from.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/api/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/api/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/" aria-current="page">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/api.md">This page in Markdown</a></p>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#get-health">GET /health</a></li><li><a href="#get-searchqquery">GET /search?q=&lt;query&gt;</a></li><li><a href="#post-searchqquery">POST /search?q=&lt;query&gt;</a></li><li><a href="#official-clients">Official clients</a></li><li><a href="#get-llmstxt">GET /llms.txt</a></li><li><a href="#get-mcpjson">GET /mcp.json</a></li><li><a href="#limits">Limits</a></li><li><a href="#data-lifecycle">Data lifecycle</a></li></ul></details>
+<h1 id="cuttlesearch-http-api">CuttleSearch HTTP API</h1>
+<p>CuttleSearch is a <strong>read-only</strong> JSON search API. It performs no request-driven
+writes: every endpoint only reads the index made when the server started. That property is
+the security model: there is no request path that can mutate the database, the
+filesystem, or spawn a process. This is what makes it safe to expose publicly
+(the Algolia / Stripe shape: a public read-only API any HTTP client can call).</p>
+<p>Base URL in examples: <code>http://HOST:8787</code>. In production, terminate TLS and apply
+rate-limiting at the edge (nginx / Cloudflare) — see <a href="../../docs/deployment/">Running it on a server</a>.</p>
+<p>Response framing: <code>Connection: close</code> with read-until-EOF (no <code>Content-Length</code>).
+Content type is always <code>application/json; charset=utf-8</code> with
+<code>X-Content-Type-Options: nosniff</code>. <code>Access-Control-Allow-Origin</code> is sent only when the server was started with
+<code>--allow-origin</code> (0.9.0 always sent <code>*</code>).</p>
+<hr />
+<h2 id="get-health"><code>GET /health</code></h2>
+<p>Liveness probe. No auth, no query.</p>
+<pre><code>$ curl -s http://HOST:8787/health
+{&quot;status&quot;:&quot;ok&quot;,&quot;service&quot;:&quot;cuttlesearch&quot;,&quot;version&quot;:&quot;1.0.0&quot;,&quot;engine&quot;:&quot;Trine 1.1.2&quot;}
+</code></pre>
+<p>Always <code>200</code>. Use this for container/orchestrator health checks.</p>
+<p>When an index <a href="#data-lifecycle">follows a CuttleDB table</a>, one more field says how that goes, by index name:</p>
+<pre><code>{&quot;status&quot;:&quot;ok&quot;,&quot;service&quot;:&quot;cuttlesearch&quot;,&quot;version&quot;:&quot;1.0.0&quot;,&quot;engine&quot;:&quot;Trine 1.1.2&quot;,&quot;follows&quot;:{&quot;default&quot;:&quot;live&quot;}}
+</code></pre>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>state</th>
+<th>what it means</th>
+<th>what searches find</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>live</code></td>
+<td>the table is followed</td>
+<td>the table as it was a moment ago</td>
+</tr>
+<tr>
+<td><code>offline</code></td>
+<td>no CuttleDB answers</td>
+<td>what the last index holds</td>
+</tr>
+<tr>
+<td><code>missing</code></td>
+<td>the database, the table or a named column is gone</td>
+<td>nothing</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>the rows can't be indexed, being too many words for instance; the server's error output has the reason</td>
+<td>what the last index holds</td>
+</tr>
+</tbody>
+</table></div>
+<p>The reply stays <code>200</code> in all four, since searches are answered in all four. A monitor that cares should read the field.</p>
+<hr />
+<h2 id="get-searchqquery"><code>GET /search?q=&lt;query&gt;</code></h2>
+<h2 id="post-searchqquery"><code>POST /search?q=&lt;query&gt;</code></h2>
+<p>Run a search over the index and return ranked hits. <strong><code>q</code></strong> (plain words) or <strong><code>match</code></strong> (phrases and word beginnings)
+ranks; <strong><code>filter</code></strong> (a Boolean expression over typed columns) selects, alone or together with one of them. At least
+one of the three is required.</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>Param</th>
+<th>In</th>
+<th>Required</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>q</code></td>
+<td>query string</td>
+<td>one of <code>q</code>/<code>match</code>/<code>filter</code></td>
+<td>The full-text search text (BM25). URL-encoded: <code>+</code> and <code>%20</code> become spaces; <code>%XX</code> decodes to bytes (UTF-8 supported). Control bytes, <code>"</code>, and <code>\</code> are stripped server-side. An <strong>empty</strong> value (<code>q=</code>) is treated as <em>absent</em>, not an error — so <code>q=&amp;filter=...</code> is a valid filter-only request. (<code>q=</code> with no <code>filter</code> is still a <code>400</code>.)</td>
+</tr>
+<tr>
+<td><code>match</code></td>
+<td>query string</td>
+<td>instead of <code>q</code></td>
+<td>Quoted phrases, each optionally followed by <code>*</code> for a word's beginning, joined by <code>OR</code>: <code>"lazy dog"</code>, <code>"riv"*</code>, <code>"fox" OR "river bank"</code>. URL-encode it. A malformed one is a <code>400</code>. Since 1.0.0.</td>
+</tr>
+<tr>
+<td><code>filter</code></td>
+<td>query string</td>
+<td>one of <code>q</code>/<code>match</code>/<code>filter</code></td>
+<td>A Boolean filter expression (see <a href="#filter-expression-grammar">grammar</a>). URL-encode it: spaces as <code>+</code>/<code>%20</code>, <code>"</code> as <code>%22</code>, <code>=</code>/<code>&lt;</code>/<code>&gt;</code> as <code>%3D</code>/<code>%3C</code>/<code>%3E</code>, etc. Decoded server-side; CR/LF, other control bytes, and <code>\</code> are stripped (so it can never inject a second command), while quotes and DSL operators are preserved.</td>
+</tr>
+<tr>
+<td><code>index</code></td>
+<td>query string</td>
+<td>no</td>
+<td>Which named collection to search. Selects among the snapshots loaded at boot (e.g. <code>default</code>, <code>b</code>). Absent, empty, or <strong>unknown</strong> values silently fall back to the default index; the response echoes the <code>index</code> that actually answered. The name indexes a fixed in-memory roster — it is never used as a filesystem path, so values like <code>../index</code> are harmless and just fall back.</td>
+</tr>
+<tr>
+<td><code>k</code></td>
+<td>query string</td>
+<td>no</td>
+<td>Max hits to return. Clamped to <code>[1,100]</code>; absent/zero/negative/non-numeric defaults to <code>10</code>. Leading digits followed by junk are honored (<code>k=5x</code> → <code>5</code>); any trailing junk is skipped so it never swallows the params that follow it.</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td>query string</td>
+<td>no</td>
+<td>Retrieval mode. <code>bm25</code> (default) is live. <code>vector</code> and <code>hybrid</code> are not supported → <code>501</code>. Any other value → <code>400</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Params may appear in any order; unknown params are ignored. <code>POST</code> accepts the
+parameters in the query string and behaves like <code>GET</code>; a request's body is ignored.</p>
+<p><strong>How <code>q</code> and <code>filter</code> combine:</strong></p>
+<ul>
+<li><strong><code>q</code> only</strong> → plain BM25 ranking. <code>mode</code> is reported as <code>bm25</code>; scores are raw BM25 (<code>%.4f</code>).</li>
+<li><strong><code>filter</code> only</strong> → the Boolean expression selects the matching rows, returned in row order. <code>mode</code> is reported as <code>filter</code>.</li>
+<li><strong><code>q</code> + <code>filter</code></strong> → the filter selects the candidate set; <code>q</code> ranks within it. Rows that pass the filter but don't match <code>q</code> are still returned with score <code>0</code>, best <code>q</code> matches first. <code>mode</code> is reported as <code>filter</code>. (When a filter is present, scores are RRF-fused relevance, not raw BM25.)</li>
+</ul>
+<h3 id="success--200">Success — <code>200</code></h3>
+<pre><code>$ curl -s 'http://HOST:8787/search?q=fox+river'
+{&quot;query&quot;:&quot;fox river&quot;,&quot;k&quot;:10,&quot;index&quot;:&quot;default&quot;,&quot;mode&quot;:&quot;bm25&quot;,&quot;took_ms&quot;:0,
+ &quot;total&quot;:3,&quot;hits&quot;:[{&quot;id&quot;:1,&quot;score&quot;:1.7509,&quot;text&quot;:&quot;a fast red fox leaps across the river&quot;},
+                   {&quot;id&quot;:4,&quot;score&quot;:0.8288,&quot;text&quot;:&quot;the river flows fast under the old stone bridge&quot;},
+                   {&quot;id&quot;:0,&quot;score&quot;:0.8288,&quot;text&quot;:&quot;the quick brown fox jumps over the lazy dog&quot;}]}
+</code></pre>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>query</code></td>
+<td>string</td>
+<td>The decoded query, echoed back (sanitized).</td>
+</tr>
+<tr>
+<td><code>k</code></td>
+<td>int</td>
+<td>Effective max hits (the clamped value actually applied).</td>
+</tr>
+<tr>
+<td><code>index</code></td>
+<td>string</td>
+<td>The named collection that actually answered. Echoes back <code>default</code> when the request omitted <code>index</code> or named one that isn't loaded.</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td>string</td>
+<td>Retrieval mode. <code>bm25</code> = lexical.</td>
+</tr>
+<tr>
+<td><code>took_ms</code></td>
+<td>int</td>
+<td>Reserved (currently <code>0</code>).</td>
+</tr>
+<tr>
+<td><code>total</code></td>
+<td>int</td>
+<td>Number of hits returned.</td>
+</tr>
+<tr>
+<td><code>hits</code></td>
+<td>array</td>
+<td>Ranked results, highest score first.</td>
+</tr>
+<tr>
+<td><code>hits[].id</code></td>
+<td>int</td>
+<td>Row id in the indexed table.</td>
+</tr>
+<tr>
+<td><code>hits[].score</code></td>
+<td>float</td>
+<td>BM25 relevance score (<code>%.4f</code>).</td>
+</tr>
+<tr>
+<td><code>hits[].text</code></td>
+<td>string</td>
+<td>The matched document's indexed text, JSON-escaped and snippet-capped (~280 bytes, UTF-8-boundary-safe). Empty string if the source cell is unavailable.</td>
+</tr>
+</tbody>
+</table></div>
+<p>If no index was loaded at boot, the service still answers with a structurally
+valid empty result: <code>"total":0,"hits":[]</code>.</p>
+<h3 id="filtered-search--200">Filtered search — <code>200</code></h3>
+<p>A Boolean <code>filter</code> selects rows by structured predicates over typed columns. It needs an index that came from a CuttleDB
+snapshot (<code>snap:FILE</code>); on any other it is a <code>400</code> that says so.
+Combine it with <code>q</code> to rank the selected rows by full-text relevance, or use it
+alone to retrieve every matching row.</p>
+<pre><code># filter only — every row where column 2 equals &quot;news&quot;
+$ curl -sG 'http://HOST:8787/search' --data-urlencode 'filter=2=&quot;news&quot;'
+{&quot;query&quot;:&quot;&quot;,&quot;k&quot;:10,&quot;index&quot;:&quot;default&quot;,&quot;mode&quot;:&quot;filter&quot;,&quot;took_ms&quot;:0,
+ &quot;total&quot;:2,&quot;hits&quot;:[{&quot;id&quot;:3,&quot;score&quot;:1.0,&quot;text&quot;:&quot;...&quot;},{&quot;id&quot;:7,&quot;score&quot;:1.0,&quot;text&quot;:&quot;...&quot;}]}
+
+# q + filter — &quot;fox&quot; ranked, restricted to rows passing the Boolean expression
+$ curl -sG 'http://HOST:8787/search' --data-urlencode 'q=fox' \
+       --data-urlencode 'filter=(2=&quot;news&quot; OR 2=&quot;blog&quot;) AND 5&gt;=3'
+</code></pre>
+<h4 id="filter-expression-grammar">Filter expression grammar</h4>
+<p>The expression is a recursive-descent Boolean over <strong>column-index-addressed</strong>
+predicates (columns are addressed by their ordinal in the indexed table — <code>0</code>,
+<code>1</code>, <code>2</code>, …):</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>Form</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;col&gt; = &lt;num&gt;</code> / <code>!= &lt; &lt;= &gt; &gt;=</code></td>
+<td>Numeric comparison against a column.</td>
+</tr>
+<tr>
+<td><code>&lt;col&gt; = "&lt;string&gt;"</code> / <code>!= "&lt;string&gt;"</code></td>
+<td>Exact string equality / inequality.</td>
+</tr>
+<tr>
+<td><code>A AND B</code>, <code>A OR B</code></td>
+<td>Boolean composition (left-associative).</td>
+</tr>
+<tr>
+<td><code>( … )</code></td>
+<td>Grouping / precedence.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Predicate values that contain spaces or punctuation must be URL-encoded in the
+request. There is no <code>NOT</code> operator, and string predicates are exact-match
+(not substring) — substring/phrase matching is what <code>q</code> (BM25) is for. A
+syntactically invalid expression is <strong>not</strong> an error: it simply matches no rows
+(<code>"total":0,"hits":[]</code>), keeping the endpoint forgiving for exploratory callers.</p>
+<h3 id="multi-index-routing--200">Multi-index routing — <code>200</code></h3>
+<p>One CuttleSearch process can serve several independent collections. The operator
+names each one at the start (<code>--index b=FILE</code>, up to 8 beside <code>default</code>); a request selects
+one with the <code>index</code> param. Routing is by name against a <strong>fixed in-memory
+roster</strong> — the name never touches the filesystem, so it can't be used to load an
+arbitrary file or traverse paths.</p>
+<pre><code># the default collection (index omitted)
+$ curl -s 'http://HOST:8787/search?q=fox'
+{&quot;query&quot;:&quot;fox&quot;,&quot;k&quot;:10,&quot;index&quot;:&quot;default&quot;,&quot;mode&quot;:&quot;bm25&quot;,&quot;took_ms&quot;:0,&quot;total&quot;:2,&quot;hits&quot;:[...]}
+
+# a second collection — different corpus, same schema
+$ curl -s 'http://HOST:8787/search?q=saturn&amp;index=b'
+{&quot;query&quot;:&quot;saturn&quot;,&quot;k&quot;:10,&quot;index&quot;:&quot;b&quot;,&quot;mode&quot;:&quot;bm25&quot;,&quot;took_ms&quot;:0,&quot;total&quot;:1,&quot;hits&quot;:[...]}
+
+# unknown / malformed index name → forgiving fallback to default (note the echo)
+$ curl -s 'http://HOST:8787/search?q=fox&amp;index=../index'
+{&quot;query&quot;:&quot;fox&quot;,&quot;k&quot;:10,&quot;index&quot;:&quot;default&quot;,&quot;mode&quot;:&quot;bm25&quot;,&quot;took_ms&quot;:0,&quot;total&quot;:2,&quot;hits&quot;:[...]}
+</code></pre>
+<p>The <code>index</code> field in the response always tells you which collection actually
+answered, so a caller can detect a typo'd index by comparing what it asked for
+against what came back. The <code>index</code> param composes with everything else —
+<code>filter</code>, <code>k</code>, and param order are all independent of it.</p>
+<h3 id="errors">Errors</h3>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Body <code>error.code</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>400</code></td>
+<td><code>bad_request</code></td>
+<td>neither <code>q</code> nor <code>filter</code> supplied (<code>{"message":"missing required parameter: provide q (full-text) or filter (Boolean)"}</code>)</td>
+</tr>
+<tr>
+<td><code>400</code></td>
+<td><code>bad_request</code></td>
+<td>raw <code>"</code> or <code>\</code> in the <code>q</code> value (<code>{"message":"invalid characters in query"}</code>) — note this applies to <code>q</code> only; <code>filter</code> legitimately contains quotes and is sanitized rather than rejected</td>
+</tr>
+<tr>
+<td><code>400</code></td>
+<td><code>bad_request</code></td>
+<td>both <code>q</code> and <code>match</code>; a malformed <code>match</code>; <code>filter</code> on an index with no typed columns</td>
+</tr>
+<tr>
+<td><code>400</code></td>
+<td><code>bad_request</code></td>
+<td>unrecognized <code>mode</code> value — only <code>bm25</code> is live; <code>vector</code> / <code>hybrid</code> are recognized but return <code>501</code> (see below), and any other value is a <code>400</code></td>
+</tr>
+<tr>
+<td><code>404</code></td>
+<td><code>not_found</code></td>
+<td>unknown route</td>
+</tr>
+<tr>
+<td><code>405</code></td>
+<td><code>method_not_allowed</code></td>
+<td>a method other than <code>GET</code>, <code>POST</code>, <code>OPTIONS</code></td>
+</tr>
+<tr>
+<td><code>413</code></td>
+<td><code>payload_too_large</code></td>
+<td>request line exceeds 8192 bytes</td>
+</tr>
+<tr>
+<td><code>501</code></td>
+<td><code>not_implemented</code></td>
+<td><code>mode=vector</code> or <code>mode=hybrid</code>: not supported, use <code>bm25</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Error envelope shape:</p>
+<pre><code class="language-json">{&quot;error&quot;:{&quot;code&quot;:&quot;bad_request&quot;,&quot;message&quot;:&quot;missing required parameter: provide q (full-text) or filter (Boolean)&quot;}}
+</code></pre>
+<hr />
+<h2 id="official-clients">Official clients</h2>
+<p>The endpoint is plain HTTP + JSON — any client works. As a convenience, the
+<a href="https://github.com/mikedconcepcion/CuttleDB"><code>cuttledb</code></a> adapter package
+(npm + PyPI, v0.8.0+) ships a tiny zero-dependency client so you don't have to
+hand-roll the request and error handling:</p>
+<pre><code class="language-js">import { CuttleSearchClient } from &quot;cuttledb/search&quot;;
+
+const cs = new CuttleSearchClient(&quot;http://HOST:8787&quot;);
+const res = await cs.search(&quot;fox river&quot;, { k: 5 });   // → { …, hits: [{ id, score, text }] }
+</code></pre>
+<pre><code class="language-python">from cuttledb.search import CuttleSearchClient
+
+cs = CuttleSearchClient(&quot;http://HOST:8787&quot;)
+res = cs.search(&quot;fox river&quot;, k=5)                      # → { …, &quot;hits&quot;: [{ &quot;id&quot;, &quot;score&quot;, &quot;text&quot; }] }
+</code></pre>
+<p>It's a separate import — not a method on the <code>CuttleDB</code> database client —
+because CuttleSearch is its own read-only HTTP service. Errors (<code>400</code> / <code>501</code>)
+surface as <code>CuttleSearchError</code> carrying <code>.status</code> and <code>.code</code>. You don't need
+CuttleDB itself to use it; it only needs this endpoint's base URL.</p>
+<hr />
+<h2 id="get-llmstxt"><code>GET /llms.txt</code></h2>
+<p>Active-GEO discovery billboard for LLM agents. Returns spec-legal markdown
+(<code>text/plain; charset=utf-8</code>) describing the service and linking the live
+endpoints under a <code>## Live data</code> heading. No auth, no query.</p>
+<pre><code>$ curl -s http://HOST:8787/llms.txt
+# CuttleSearch
+&gt; Open-source search infrastructure: full-text BM25 ranking ...
+## Live data
+- [Search API](/search?q=): ...
+- [Health](/health): ...
+- [MCP manifest](/mcp.json): ...
+</code></pre>
+<p>Always <code>200</code>. Cacheable (<code>Cache-Control: public, max-age=300</code>).</p>
+<hr />
+<h2 id="get-mcpjson"><code>GET /mcp.json</code></h2>
+<p>Machine-readable tool descriptor for MCP-aware agents. Returns a static JSON
+manifest (<code>application/json; charset=utf-8</code>) describing the <code>search</code> tool and
+its input schema, so an agent can self-configure without hard-coding the API.</p>
+<pre><code>$ curl -s http://HOST:8787/mcp.json
+{&quot;name&quot;:&quot;cuttlesearch&quot;,&quot;version&quot;:&quot;1.0.0&quot;,
+ &quot;description&quot;:&quot;Read-only full-text BM25 search over a pre-built index.&quot;,
+ &quot;tools&quot;:[{&quot;name&quot;:&quot;search&quot;,&quot;endpoint&quot;:&quot;/search&quot;,&quot;method&quot;:&quot;GET&quot;,
+           &quot;inputSchema&quot;:{&quot;type&quot;:&quot;object&quot;,
+             &quot;properties&quot;:{&quot;q&quot;:{&quot;type&quot;:&quot;string&quot;},
+               &quot;match&quot;:{&quot;type&quot;:&quot;string&quot;},
+               &quot;filter&quot;:{&quot;type&quot;:&quot;string&quot;},
+               &quot;k&quot;:{&quot;type&quot;:&quot;integer&quot;,&quot;minimum&quot;:1,&quot;maximum&quot;:100,&quot;default&quot;:10},
+               &quot;index&quot;:{&quot;type&quot;:&quot;string&quot;,&quot;default&quot;:&quot;default&quot;},
+               &quot;mode&quot;:{&quot;type&quot;:&quot;string&quot;,&quot;enum&quot;:[&quot;bm25&quot;],&quot;default&quot;:&quot;bm25&quot;}},
+             &quot;anyOf&quot;:[{&quot;required&quot;:[&quot;q&quot;]},{&quot;required&quot;:[&quot;match&quot;]},{&quot;required&quot;:[&quot;filter&quot;]}]}}],
+ &quot;transport&quot;:{&quot;http&quot;:{&quot;baseUrl&quot;:&quot;/&quot;},&quot;jsonrpc&quot;:&quot;Not served: call the search tool over HTTP at /search.&quot;}}
+</code></pre>
+<p>There is no MCP JSON-RPC endpoint: this page describes the <code>search</code> tool, and a
+client calls it over HTTP at <code>/search</code>. Always <code>200</code>; cacheable.</p>
+<hr />
+<h2 id="limits">Limits</h2>
+<p>A request line of 8,192 bytes (<code>413</code> past it), 1,024 bytes of one value (the rest is dropped), 100 results, 256
+connections at once. A request has 10 seconds to arrive whole and may pause 5; a client that takes nothing of its reply
+for 5 seconds is dropped.</p>
+<p><strong>How words match.</strong> Text is cut into words as SQLite's FTS5 does with <code>porter unicode61</code> (accents are folded, <code>_</code> is
+part of a word), and English endings are taken off: <code>foxes</code> finds <code>fox</code>. The words of <code>q</code> are joined by OR and ranked by
+FTS5's bm25; a title's words count 6 times a body's, a section's 3, a tag's 2. A word found in half of the documents or
+more weighs almost nothing: its score prints as <code>0.0000</code>.</p>
+<h2 id="data-lifecycle">Data lifecycle</h2>
+<p>No request changes the index. It comes from one of three places, named when the server starts:</p>
+<pre><code>your documents -&gt; scripts/make_rows.py -&gt; docs.rows  -&gt; cuttlesearch-host docs.rows --http 8787
+CuttleDB       -&gt; SAVE                 -&gt; index.snap -&gt; cuttlesearch-host snap:index.snap --http 8787
+CuttleDB, live                                       -&gt; cuttlesearch-host cuttledb:HOST:PORT/TABLE --http 8787
+</code></pre>
+<p><strong>A file</strong> is read once, at the start. To change the data, make a new file and start the service again.</p>
+<p><strong>A CuttleDB table is followed</strong> (CuttleDB 1.1.0 or later). The server reads the table, listens for its changes, and
+makes the index again when there are any, beside the one that answers. A search sees either the old index or the new
+one. During changes that never stop, the server rests for as long as each index took to make.</p>
+<p>The table is read while others write to it, 2,000 rows at a time, so an index made in the middle of a large change can
+hold a part of it, until the next one a moment later. CuttleDB also shows the rows of a transaction that is still open;
+searches can find them, and lose them again if it is rolled back.</p>
+<p><code>cuttledb:HOST:PORT/TABLE</code> takes options behind a <code>?</code>, joined by <code>&amp;</code>. Put the whole name in quotes in a shell, and
+write a <code>&amp;</code> or <code>%</code> inside a value as <code>%26</code> or <code>%25</code>.</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>option</th>
+<th>what it names</th>
+<th>without it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id=</code></td>
+<td>the column with the rows' ids: whole numbers, each once</td>
+<td><code>id</code></td>
+</tr>
+<tr>
+<td><code>body=</code></td>
+<td>the column with the text</td>
+<td><code>body</code>, else <code>text</code>, else the only TEXT column left</td>
+</tr>
+<tr>
+<td><code>title=</code>, <code>section=</code>, <code>tags=</code></td>
+<td>the columns whose words count 6, 3 and 2 times a body's</td>
+<td>the TEXT columns of those names, if there are any</td>
+</tr>
+<tr>
+<td><code>where=</code></td>
+<td>a condition in CuttleDB's SQL; only rows that meet it are searched</td>
+<td>every row</td>
+</tr>
+<tr>
+<td><code>db=</code></td>
+<td>the database's number on that server</td>
+<td><code>0</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>A server that asks for a password gets the one in the environment variable <code>CUTTLEDB_TOKEN</code>. The connection isn't
+encrypted, so keep both programs on one machine or on a network of your own. <code>filter=</code> doesn't work on a followed table
+(<code>400</code>); <code>where=</code> sets a condition for all searches instead.</p>
+<p>At the start the table has to be there: the server tries for ten seconds, then stops and says what was wrong.</p>
+<p><code>index</code> chooses among the names given at the start; it cannot introduce a new one or point at a file.</p>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

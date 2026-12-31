@@ -1,0 +1,929 @@
+# CuttleSearch
+
+## What is CuttleSearch?
+
+**CuttleSearch** is an open-source search server in one program. It reads your documents when it starts, builds an index
+of their words in memory, and answers searches over HTTP as JSON, the likeliest document first. It can't change
+anything, because no request writes a file or touches the index.
+
+It exists because of the page that was there all along. Someone types *late refund delivery* into the search box on your
+site and gets nothing, although you wrote the page that answers it last spring. Your page says "delivery" in one
+paragraph and "refund" in another, and the box was looking for those three words in a row.
+
+The usual cure is a search server with a machine of its own, settings to learn and a job that keeps feeding it copies.
+That's a lot of furniture for one box.
+
+## Who is it for?
+
+- **Websites and documentation** that need a search box, with nobody keen to rent one. The
+  [guide](https://mikedconcepcion.github.io/CuttleSearch/guides/website-search.md) has the whole of it, down to the page with the box.
+- **Apps that have a database already**, whichever it is, with a text search that isn't good enough.
+- **AI agents** that look things up in your documents and must not be able to change them.
+- **Private documents.** They stay on the machine you run this on, and the program calls no one but the CuttleDB you
+  point it at, if you do.
+
+## When should you choose something else?
+
+Choose another tool if your visitors misspell a lot, since a word has to be spelled as the page spells it. The same goes
+for documents that aren't in English, because word endings follow English rules, and for more than about 3 million words
+of text. [Every limit is below](#limits).
+
+## Try it
+
+Take the program for Windows or Linux from the
+[releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest), unpack it, and run this in its folder:
+
+```bash
+# 1. your documents, one JSON object a line; only "body" is needed
+cat > docs.jsonl <<'END'
+{"id": 1, "title": "Returns", "body": "If your delivery came late, write to us and we refund the shipping."}
+{"id": 2, "title": "Opening hours", "body": "We are open from nine to six, and on Saturdays until noon."}
+{"id": 3, "title": "Gift cards", "body": "A gift card is good for two years.", "tags": ["gifts"]}
+{"id": 4, "title": "Repairs", "body": "Bring the bicycle in and we look at it the same day."}
+END
+python scripts/make_rows.py docs.jsonl docs.rows
+
+# 2. serve them
+./cuttlesearch-host-nodb docs.rows --http 8787       # built from source, it's in trine/build
+
+# 3. search
+curl "http://127.0.0.1:8787/search?q=late+refund+delivery&k=5"
+```
+
+```json
+{"query":"late refund delivery","k":5,"index":"default","mode":"bm25","took_ms":0,"total":1,
+ "hits":[{"id":1,"score":2.4643,"text":"If your delivery came late, write to us and we refund the shipping."}]}
+```
+
+Your documents are in SQLite? A query's five columns do instead of the first file:
+
+```bash
+python scripts/make_rows.py --sqlite app.db "SELECT id, title, '', body, tags FROM posts" docs.rows
+```
+
+## Follow a database table
+
+If your documents live in [CuttleDB](https://mikedconcepcion.github.io/CuttleDB/) 1.1.0 or later, there's no file to
+make, because you can name the table itself:
+
+```bash
+cuttlesearch-host-nodb cuttledb:127.0.0.1:7780/notes --http 8787
+```
+
+From then on the search box keeps up with the table. When you insert a row, change one or delete one, searches show it
+a moment later, in about 0.2 seconds with 5,000 rows of 100 words each and 0.6 with 20,000. People go on searching while
+the new index is made, and if the database goes away, the last index answers until it's back (`/health` says so).
+
+CuttleSearch works with any database, and best with CuttleDB, the one whose tables it can follow. The
+[options for a table](https://mikedconcepcion.github.io/CuttleSearch/docs/api.md#data-lifecycle) cover other column names and a condition on the rows.
+
+## How fast is it?
+
+Timed beside two strong tools on one desktop PC:
+
+- Against Meilisearch over HTTP on two collections, half of the searches took 0.95 ms or less against 3.19, and 3.57
+  against 8.10; memory 26 MB against 454, and 132 against 1,003. Meilisearch does more: typo tolerance, facets, updates
+  while it runs.
+- Against Tantivy in process, a search never seen before takes 1.5 to 1.9 times as long; a repeated one 0.02 to 0.80 of
+  the time.
+- It ranks as SQLite's FTS5 ranks, by the same bm25 and word rules, and is checked against it.
+- It starts, builds its index of a few documents and answers in about 20 ms; the index of a large collection takes
+  longer, since it is built at each start.
+
+[Every figure, and how it was measured](https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks.md), is on a page of its own.
+
+## Limits
+
+- **The index lives in memory and is made whole.** From a file it is made at start, so new documents mean a new file and
+  a restart, while a CuttleDB table's is made again after each change, beside the one that answers.
+- About 3 million words in all (some 18 MB of text) and 180,000 different words a collection. Past that it refuses to
+  start and says which limit it was.
+- Full-text search only: no typo tolerance, no synonyms, English word endings only (Porter's rules), no vector search.
+  `mode=vector` and `mode=hybrid` answer 501, as in 0.9.
+- 256 connections at once, a request within 10 seconds, a request line of 8,192 bytes, 100 results.
+- No TLS, passwords or rate limits of its own: put nginx or a CDN in front on the public internet.
+- A word found in half of the documents or more weighs almost nothing, as in FTS5: its score prints as `0.0000`.
+
+## How does it work?
+
+The engine is written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine), a sandboxed virtual
+machine that compiles it to machine code at start. The program around it, which reads files and speaks HTTP, is C. Words
+are cut and ranked by the rules of SQLite's FTS5, and the engine's answers are checked against it.
+
+## Questions people ask
+
+### Is CuttleSearch free and open source?
+
+Yes. CuttleSearch is open source under Apache-2.0, for commercial use too, and since 1.0.0 the whole source is public, the engine included.
+
+### Does CuttleSearch need a database?
+
+No. It reads a file made from JSON lines or from an SQLite query, and rows from any other database can be written as JSON lines. CuttleDB is the one database whose tables it can follow while they change.
+
+### Can I use CuttleSearch on a static website?
+
+Yes, if you have a machine that can run a program. The website stays static, and its search page asks CuttleSearch over HTTP. A host that only hands out files, such as GitHub Pages, can't run the search server itself.
+
+### What is the difference between CuttleSearch and Meilisearch?
+
+Meilisearch does more: it forgives typing mistakes, has facets and takes new documents while it runs. CuttleSearch only answers searches. In our timings of two collections it answered a single visitor faster and used far less memory, 26 MB against 454 on the smaller one.
+
+### Does CuttleSearch forgive spelling mistakes?
+
+No. It knows English word endings, so foxes finds fox, and it can search for the beginning of a word. A misspelled word finds nothing.
+
+### Can someone change or delete my documents through CuttleSearch?
+
+No request writes a file, changes the index or starts a program. Whoever can reach the server can search everything in the index, so put in it only what they may read.
+
+### Can an AI agent use CuttleSearch?
+
+Yes. An agent calls /search over HTTP and gets JSON. The server describes itself at /llms.txt and /mcp.json, and the agent can't change anything through it.
+
+### How many documents can CuttleSearch hold?
+
+About 3 million words in all, some 18 MB of text, and 180,000 different words in one collection. A server holds up to 9 collections.
+
+### Which systems does CuttleSearch run on?
+
+Windows and Linux on x86-64 processors. macOS and ARM are not tested.
+
+## For AI agents and coding assistants
+
+Every page here has a plain Markdown copy, and links to it. [llms.txt](https://mikedconcepcion.github.io/CuttleSearch/llms.txt) lists them all with a line on each, and
+[llms-full.txt](https://mikedconcepcion.github.io/CuttleSearch/llms-full.txt) is the whole documentation in one file. A running server describes itself too, at
+`/llms.txt` and `/mcp.json`.
+
+CuttleSearch is made by The CuttleSearch Authors and open source under Apache-2.0: https://github.com/mikedconcepcion/CuttleSearch
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/ -->
+
+# Put a search box on your website
+
+Your site is a folder of HTML pages, and somebody wants to find one of them. This takes a script that reads the folder,
+the search server, and a page with a box in it. All three are here whole, and they run as they are.
+
+You need Python 3 and CuttleSearch from its [releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest),
+unpacked. The commands below are run in its folder, and `public` stands for the folder with your site.
+
+## 1. Read the pages
+
+Save this as `read_pages.py`. It writes the pages' words to `docs.jsonl` for the search server, and `pages.json` into
+your site. A search answers with a page's number and some of its text, and `pages.json` is where your own page looks up
+the address and the title that belong to the number.
+
+```python
+import json, pathlib, sys
+from html.parser import HTMLParser
+
+class Page(HTMLParser):
+    LEAVE = ("script", "style", "nav", "header", "footer")      # the same on every page, so no help in a search
+
+    def __init__(self):
+        super().__init__()
+        self.left, self.in_title, self.title, self.words = 0, False, "", []
+
+    def handle_starttag(self, tag, attrs):
+        self.left += tag in self.LEAVE
+        self.in_title = tag == "title"
+
+    def handle_endtag(self, tag):
+        self.left -= tag in self.LEAVE
+        self.in_title = False
+
+    def handle_data(self, text):
+        if self.in_title:
+            self.title += text
+        elif not self.left:
+            self.words.append(text)
+
+site, pages = pathlib.Path(sys.argv[1]), {}
+with open("docs.jsonl", "w", encoding="utf-8") as docs:
+    for number, file in enumerate(sorted(site.rglob("*.html")), 1):
+        page = Page()
+        page.feed(file.read_text(encoding="utf-8"))
+        address = "/" + file.relative_to(site).as_posix().removesuffix("index.html")
+        pages[number] = {"address": address, "title": page.title.strip() or address}
+        docs.write(json.dumps({"id": number, "title": page.title.strip(),
+                               "body": " ".join(" ".join(page.words).split())}) + "\n")
+(site / "pages.json").write_text(json.dumps(pages), encoding="utf-8")
+print(len(pages), "pages")
+```
+
+```bash
+python read_pages.py public
+python scripts/make_rows.py docs.jsonl docs.rows
+```
+
+## 2. Start the search server
+
+A browser lets a page read another address only if that address agrees, so name your site with `--allow-origin`. While
+you try it out, that is the address of the small web server in step 3:
+
+```bash
+./cuttlesearch-host-nodb docs.rows --http 8787 --allow-origin http://localhost:8000
+```
+
+## 3. Add the page
+
+Save this as `search.html` in your site, or put its form and script into a page you have:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Search</title>
+<form>
+  <input type="search" name="q" aria-label="Search this site">
+  <button>Search</button>
+</form>
+<p id="note" role="status"></p>
+<ol id="hits"></ol>
+<script>
+const server = "http://127.0.0.1:8787";
+const q = new URLSearchParams(location.search).get("q");
+
+async function search() {
+  const [reply, pages] = await Promise.all([
+    fetch(`${server}/search?k=10&q=${encodeURIComponent(q)}`).then(r => r.json()),
+    fetch("/pages.json").then(r => r.json())]);
+  for (const hit of reply.hits) {
+    const link = document.createElement("a"), row = document.createElement("li");
+    link.href = pages[hit.id].address;
+    link.textContent = pages[hit.id].title;
+    row.append(link, " ", hit.text);          // added as text, so nothing in a page can run here
+    document.querySelector("#hits").append(row);
+  }
+  document.querySelector("#note").textContent = reply.hits.length ? "" : "No page has these words.";
+}
+
+if (q) {
+  document.querySelector("[name=q]").value = q;
+  search().catch(() => { document.querySelector("#note").textContent = "The search isn't answering."; });
+}
+</script>
+```
+
+```bash
+python -m http.server 8000 --directory public
+```
+
+Open `http://localhost:8000/search.html` and search. The words end up in the page's address (`search.html?q=refund`), so
+a search can be linked and the back button works.
+
+## When the site changes
+
+Run step 1 again and restart the server; a small site's index is ready in well under a second. If your pages come out
+of a [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) table, skip the files and
+[let the server follow the table](https://mikedconcepcion.github.io/CuttleSearch/docs/api/#data-lifecycle).
+
+## On the internet
+
+The search server speaks plain HTTP and listens to its own machine, so a web server such as nginx stands in front of it
+and adds encryption and a limit on how often one visitor may ask. [Running it on a server](https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/) has the
+files for that. If nginx passes `/search` on the same address as your site, set `server` to `""` and leave
+`--allow-origin` out.
+
+A host that only hands out files, as GitHub Pages does, can't run the search server. It needs a machine of its own, and
+a small one will do.
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/api/ -->
+
+# CuttleSearch HTTP API
+
+CuttleSearch is a **read-only** JSON search API. It performs no request-driven
+writes: every endpoint only reads the index made when the server started. That property is
+the security model: there is no request path that can mutate the database, the
+filesystem, or spawn a process. This is what makes it safe to expose publicly
+(the Algolia / Stripe shape: a public read-only API any HTTP client can call).
+
+Base URL in examples: `http://HOST:8787`. In production, terminate TLS and apply
+rate-limiting at the edge (nginx / Cloudflare) — see [Running it on a server](https://mikedconcepcion.github.io/CuttleSearch/docs/deployment.md).
+
+Response framing: `Connection: close` with read-until-EOF (no `Content-Length`).
+Content type is always `application/json; charset=utf-8` with
+`X-Content-Type-Options: nosniff`. `Access-Control-Allow-Origin` is sent only when the server was started with
+`--allow-origin` (0.9.0 always sent `*`).
+
+---
+
+## `GET /health`
+
+Liveness probe. No auth, no query.
+
+```
+$ curl -s http://HOST:8787/health
+{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2"}
+```
+
+Always `200`. Use this for container/orchestrator health checks.
+
+When an index [follows a CuttleDB table](#data-lifecycle), one more field says how that goes, by index name:
+
+```
+{"status":"ok","service":"cuttlesearch","version":"1.0.0","engine":"Trine 1.1.2","follows":{"default":"live"}}
+```
+
+| state | what it means | what searches find |
+|---|---|---|
+| `live` | the table is followed | the table as it was a moment ago |
+| `offline` | no CuttleDB answers | what the last index holds |
+| `missing` | the database, the table or a named column is gone | nothing |
+| `failed` | the rows can't be indexed, being too many words for instance; the server's error output has the reason | what the last index holds |
+
+The reply stays `200` in all four, since searches are answered in all four. A monitor that cares should read the field.
+
+---
+
+## `GET /search?q=<query>`
+## `POST /search?q=<query>`
+
+Run a search over the index and return ranked hits. **`q`** (plain words) or **`match`** (phrases and word beginnings)
+ranks; **`filter`** (a Boolean expression over typed columns) selects, alone or together with one of them. At least
+one of the three is required.
+
+| Param | In | Required | Notes |
+|-------|----|----------|-------|
+| `q`   | query string | one of `q`/`match`/`filter` | The full-text search text (BM25). URL-encoded: `+` and `%20` become spaces; `%XX` decodes to bytes (UTF-8 supported). Control bytes, `"`, and `\` are stripped server-side. An **empty** value (`q=`) is treated as *absent*, not an error — so `q=&filter=...` is a valid filter-only request. (`q=` with no `filter` is still a `400`.) |
+| `match` | query string | instead of `q` | Quoted phrases, each optionally followed by `*` for a word's beginning, joined by `OR`: `"lazy dog"`, `"riv"*`, `"fox" OR "river bank"`. URL-encode it. A malformed one is a `400`. Since 1.0.0. |
+| `filter` | query string | one of `q`/`match`/`filter` | A Boolean filter expression (see [grammar](#filter-expression-grammar)). URL-encode it: spaces as `+`/`%20`, `"` as `%22`, `=`/`<`/`>` as `%3D`/`%3C`/`%3E`, etc. Decoded server-side; CR/LF, other control bytes, and `\` are stripped (so it can never inject a second command), while quotes and DSL operators are preserved. |
+| `index` | query string | no | Which named collection to search. Selects among the snapshots loaded at boot (e.g. `default`, `b`). Absent, empty, or **unknown** values silently fall back to the default index; the response echoes the `index` that actually answered. The name indexes a fixed in-memory roster — it is never used as a filesystem path, so values like `../index` are harmless and just fall back. |
+| `k`   | query string | no | Max hits to return. Clamped to `[1,100]`; absent/zero/negative/non-numeric defaults to `10`. Leading digits followed by junk are honored (`k=5x` → `5`); any trailing junk is skipped so it never swallows the params that follow it. |
+| `mode`| query string | no | Retrieval mode. `bm25` (default) is live. `vector` and `hybrid` are not supported → `501`. Any other value → `400`. |
+
+Params may appear in any order; unknown params are ignored. `POST` accepts the
+parameters in the query string and behaves like `GET`; a request's body is ignored.
+
+**How `q` and `filter` combine:**
+
+- **`q` only** → plain BM25 ranking. `mode` is reported as `bm25`; scores are raw BM25 (`%.4f`).
+- **`filter` only** → the Boolean expression selects the matching rows, returned in row order. `mode` is reported as `filter`.
+- **`q` + `filter`** → the filter selects the candidate set; `q` ranks within it. Rows that pass the filter but don't match `q` are still returned with score `0`, best `q` matches first. `mode` is reported as `filter`. (When a filter is present, scores are RRF-fused relevance, not raw BM25.)
+
+### Success — `200`
+
+```
+$ curl -s 'http://HOST:8787/search?q=fox+river'
+{"query":"fox river","k":10,"index":"default","mode":"bm25","took_ms":0,
+ "total":3,"hits":[{"id":1,"score":1.7509,"text":"a fast red fox leaps across the river"},
+                   {"id":4,"score":0.8288,"text":"the river flows fast under the old stone bridge"},
+                   {"id":0,"score":0.8288,"text":"the quick brown fox jumps over the lazy dog"}]}
+```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `query` | string | The decoded query, echoed back (sanitized). |
+| `k`     | int | Effective max hits (the clamped value actually applied). |
+| `index` | string | The named collection that actually answered. Echoes back `default` when the request omitted `index` or named one that isn't loaded. |
+| `mode`  | string | Retrieval mode. `bm25` = lexical. |
+| `took_ms` | int | Reserved (currently `0`). |
+| `total` | int | Number of hits returned. |
+| `hits`  | array | Ranked results, highest score first. |
+| `hits[].id` | int | Row id in the indexed table. |
+| `hits[].score` | float | BM25 relevance score (`%.4f`). |
+| `hits[].text` | string | The matched document's indexed text, JSON-escaped and snippet-capped (~280 bytes, UTF-8-boundary-safe). Empty string if the source cell is unavailable. |
+
+If no index was loaded at boot, the service still answers with a structurally
+valid empty result: `"total":0,"hits":[]`.
+
+### Filtered search — `200`
+
+A Boolean `filter` selects rows by structured predicates over typed columns. It needs an index that came from a CuttleDB
+snapshot (`snap:FILE`); on any other it is a `400` that says so.
+Combine it with `q` to rank the selected rows by full-text relevance, or use it
+alone to retrieve every matching row.
+
+```
+# filter only — every row where column 2 equals "news"
+$ curl -sG 'http://HOST:8787/search' --data-urlencode 'filter=2="news"'
+{"query":"","k":10,"index":"default","mode":"filter","took_ms":0,
+ "total":2,"hits":[{"id":3,"score":1.0,"text":"..."},{"id":7,"score":1.0,"text":"..."}]}
+
+# q + filter — "fox" ranked, restricted to rows passing the Boolean expression
+$ curl -sG 'http://HOST:8787/search' --data-urlencode 'q=fox' \
+       --data-urlencode 'filter=(2="news" OR 2="blog") AND 5>=3'
+```
+
+#### Filter expression grammar
+
+The expression is a recursive-descent Boolean over **column-index-addressed**
+predicates (columns are addressed by their ordinal in the indexed table — `0`,
+`1`, `2`, …):
+
+| Form | Meaning |
+|------|---------|
+| `<col> = <num>` / `!= < <= > >=` | Numeric comparison against a column. |
+| `<col> = "<string>"` / `!= "<string>"` | Exact string equality / inequality. |
+| `A AND B`, `A OR B` | Boolean composition (left-associative). |
+| `( … )` | Grouping / precedence. |
+
+Predicate values that contain spaces or punctuation must be URL-encoded in the
+request. There is no `NOT` operator, and string predicates are exact-match
+(not substring) — substring/phrase matching is what `q` (BM25) is for. A
+syntactically invalid expression is **not** an error: it simply matches no rows
+(`"total":0,"hits":[]`), keeping the endpoint forgiving for exploratory callers.
+
+### Multi-index routing — `200`
+
+One CuttleSearch process can serve several independent collections. The operator
+names each one at the start (`--index b=FILE`, up to 8 beside `default`); a request selects
+one with the `index` param. Routing is by name against a **fixed in-memory
+roster** — the name never touches the filesystem, so it can't be used to load an
+arbitrary file or traverse paths.
+
+```
+# the default collection (index omitted)
+$ curl -s 'http://HOST:8787/search?q=fox'
+{"query":"fox","k":10,"index":"default","mode":"bm25","took_ms":0,"total":2,"hits":[...]}
+
+# a second collection — different corpus, same schema
+$ curl -s 'http://HOST:8787/search?q=saturn&index=b'
+{"query":"saturn","k":10,"index":"b","mode":"bm25","took_ms":0,"total":1,"hits":[...]}
+
+# unknown / malformed index name → forgiving fallback to default (note the echo)
+$ curl -s 'http://HOST:8787/search?q=fox&index=../index'
+{"query":"fox","k":10,"index":"default","mode":"bm25","took_ms":0,"total":2,"hits":[...]}
+```
+
+The `index` field in the response always tells you which collection actually
+answered, so a caller can detect a typo'd index by comparing what it asked for
+against what came back. The `index` param composes with everything else —
+`filter`, `k`, and param order are all independent of it.
+
+### Errors
+
+| Status | Body `error.code` | When |
+|--------|-------------------|------|
+| `400`  | `bad_request` | neither `q` nor `filter` supplied (`{"message":"missing required parameter: provide q (full-text) or filter (Boolean)"}`) |
+| `400`  | `bad_request` | raw `"` or `\` in the `q` value (`{"message":"invalid characters in query"}`) — note this applies to `q` only; `filter` legitimately contains quotes and is sanitized rather than rejected |
+| `400`  | `bad_request` | both `q` and `match`; a malformed `match`; `filter` on an index with no typed columns |
+| `400`  | `bad_request` | unrecognized `mode` value — only `bm25` is live; `vector` / `hybrid` are recognized but return `501` (see below), and any other value is a `400` |
+| `404`  | `not_found` | unknown route |
+| `405`  | `method_not_allowed` | a method other than `GET`, `POST`, `OPTIONS` |
+| `413`  | `payload_too_large` | request line exceeds 8192 bytes |
+| `501`  | `not_implemented` | `mode=vector` or `mode=hybrid`: not supported, use `bm25` |
+
+Error envelope shape:
+
+```json
+{"error":{"code":"bad_request","message":"missing required parameter: provide q (full-text) or filter (Boolean)"}}
+```
+
+---
+
+## Official clients
+
+The endpoint is plain HTTP + JSON — any client works. As a convenience, the
+[`cuttledb`](https://github.com/mikedconcepcion/CuttleDB) adapter package
+(npm + PyPI, v0.8.0+) ships a tiny zero-dependency client so you don't have to
+hand-roll the request and error handling:
+
+```js
+import { CuttleSearchClient } from "cuttledb/search";
+
+const cs = new CuttleSearchClient("http://HOST:8787");
+const res = await cs.search("fox river", { k: 5 });   // → { …, hits: [{ id, score, text }] }
+```
+
+```python
+from cuttledb.search import CuttleSearchClient
+
+cs = CuttleSearchClient("http://HOST:8787")
+res = cs.search("fox river", k=5)                      # → { …, "hits": [{ "id", "score", "text" }] }
+```
+
+It's a separate import — not a method on the `CuttleDB` database client —
+because CuttleSearch is its own read-only HTTP service. Errors (`400` / `501`)
+surface as `CuttleSearchError` carrying `.status` and `.code`. You don't need
+CuttleDB itself to use it; it only needs this endpoint's base URL.
+
+---
+
+## `GET /llms.txt`
+
+Active-GEO discovery billboard for LLM agents. Returns spec-legal markdown
+(`text/plain; charset=utf-8`) describing the service and linking the live
+endpoints under a `## Live data` heading. No auth, no query.
+
+```
+$ curl -s http://HOST:8787/llms.txt
+# CuttleSearch
+> Open-source search infrastructure: full-text BM25 ranking ...
+## Live data
+- [Search API](/search?q=): ...
+- [Health](/health): ...
+- [MCP manifest](/mcp.json): ...
+```
+
+Always `200`. Cacheable (`Cache-Control: public, max-age=300`).
+
+---
+
+## `GET /mcp.json`
+
+Machine-readable tool descriptor for MCP-aware agents. Returns a static JSON
+manifest (`application/json; charset=utf-8`) describing the `search` tool and
+its input schema, so an agent can self-configure without hard-coding the API.
+
+```
+$ curl -s http://HOST:8787/mcp.json
+{"name":"cuttlesearch","version":"1.0.0",
+ "description":"Read-only full-text BM25 search over a pre-built index.",
+ "tools":[{"name":"search","endpoint":"/search","method":"GET",
+           "inputSchema":{"type":"object",
+             "properties":{"q":{"type":"string"},
+               "match":{"type":"string"},
+               "filter":{"type":"string"},
+               "k":{"type":"integer","minimum":1,"maximum":100,"default":10},
+               "index":{"type":"string","default":"default"},
+               "mode":{"type":"string","enum":["bm25"],"default":"bm25"}},
+             "anyOf":[{"required":["q"]},{"required":["match"]},{"required":["filter"]}]}}],
+ "transport":{"http":{"baseUrl":"/"},"jsonrpc":"Not served: call the search tool over HTTP at /search."}}
+```
+
+There is no MCP JSON-RPC endpoint: this page describes the `search` tool, and a
+client calls it over HTTP at `/search`. Always `200`; cacheable.
+
+---
+
+## Limits
+
+A request line of 8,192 bytes (`413` past it), 1,024 bytes of one value (the rest is dropped), 100 results, 256
+connections at once. A request has 10 seconds to arrive whole and may pause 5; a client that takes nothing of its reply
+for 5 seconds is dropped.
+
+**How words match.** Text is cut into words as SQLite's FTS5 does with `porter unicode61` (accents are folded, `_` is
+part of a word), and English endings are taken off: `foxes` finds `fox`. The words of `q` are joined by OR and ranked by
+FTS5's bm25; a title's words count 6 times a body's, a section's 3, a tag's 2. A word found in half of the documents or
+more weighs almost nothing: its score prints as `0.0000`.
+
+## Data lifecycle
+
+No request changes the index. It comes from one of three places, named when the server starts:
+
+```
+your documents -> scripts/make_rows.py -> docs.rows  -> cuttlesearch-host docs.rows --http 8787
+CuttleDB       -> SAVE                 -> index.snap -> cuttlesearch-host snap:index.snap --http 8787
+CuttleDB, live                                       -> cuttlesearch-host cuttledb:HOST:PORT/TABLE --http 8787
+```
+
+**A file** is read once, at the start. To change the data, make a new file and start the service again.
+
+**A CuttleDB table is followed** (CuttleDB 1.1.0 or later). The server reads the table, listens for its changes, and
+makes the index again when there are any, beside the one that answers. A search sees either the old index or the new
+one. During changes that never stop, the server rests for as long as each index took to make.
+
+The table is read while others write to it, 2,000 rows at a time, so an index made in the middle of a large change can
+hold a part of it, until the next one a moment later. CuttleDB also shows the rows of a transaction that is still open;
+searches can find them, and lose them again if it is rolled back.
+
+`cuttledb:HOST:PORT/TABLE` takes options behind a `?`, joined by `&`. Put the whole name in quotes in a shell, and
+write a `&` or `%` inside a value as `%26` or `%25`.
+
+| option | what it names | without it |
+|---|---|---|
+| `id=` | the column with the rows' ids: whole numbers, each once | `id` |
+| `body=` | the column with the text | `body`, else `text`, else the only TEXT column left |
+| `title=`, `section=`, `tags=` | the columns whose words count 6, 3 and 2 times a body's | the TEXT columns of those names, if there are any |
+| `where=` | a condition in CuttleDB's SQL; only rows that meet it are searched | every row |
+| `db=` | the database's number on that server | `0` |
+
+A server that asks for a password gets the one in the environment variable `CUTTLEDB_TOKEN`. The connection isn't
+encrypted, so keep both programs on one machine or on a network of your own. `filter=` doesn't work on a followed table
+(`400`); `where=` sets a condition for all searches instead.
+
+At the start the table has to be there: the server tries for ten seconds, then stops and says what was wrong.
+
+`index` chooses among the names given at the start; it cannot introduce a new one or point at a file.
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/deployment/ -->
+
+# Deploying CuttleSearch
+
+CuttleSearch is one program, `cuttlesearch-host`, and the four small `.tbin` files it reads from its own folder. Take
+them from the [releases](https://github.com/mikedconcepcion/CuttleSearch/releases/latest) or
+[build them](https://mikedconcepcion.github.io/CuttleSearch/docs/build.md#build). There is nothing else to install. This page is about keeping it running
+and putting it on the internet safely.
+
+## 1. Say where the documents are
+
+The index comes from a file you prepare beforehand, or from a CuttleDB table that the server follows. No request can
+change it.
+
+- **From your own documents:** `python scripts/make_rows.py docs.jsonl docs.rows` (JSON lines, or an SQLite query).
+- **From a CuttleDB table, live:** no file. The source is `cuttledb:127.0.0.1:7780/notes`, and the index is made again
+  when the table changes ([how](https://mikedconcepcion.github.io/CuttleSearch/docs/api.md#data-lifecycle)).
+- **From CuttleDB, as a file:** a snapshot. Column 0 of its first table is the text; the other columns can be used in `filter=`.
+
+```bash
+cuttledb-server --port 7780 &
+printf 'OPEN\nCREATE 0 docs body:2,kind:2,year:0\nINSERT 0 0 the quick brown fox,news,2024\nINSERT 0 0 a lazy dog\\, by the river,blog,2025\nSAVE 0 index.snap\nCLOSE 0\n' \
+  | nc 127.0.0.1 7780
+```
+
+A comma inside a text is written `\,`. The column types are numbers: 0 a whole number, 2 text.
+
+To update a file's index, make the new file, then start the service again. For no pause at all, start a second one on
+another port, wait for its `/health`, and move the proxy over. A followed table needs none of this.
+
+## 2. Run it
+
+```bash
+cuttlesearch-host docs.rows --http 8787                        # this machine only
+cuttlesearch-host snap:index.snap --http 0.0.0.0:8787          # every address: only behind a proxy or a firewall
+cuttlesearch-host docs.rows --http 8787 --index posts=posts.rows
+CUTTLEDB_TOKEN=... cuttlesearch-host cuttledb:127.0.0.1:7780/notes --http 8787      # a table; a password if it has one
+```
+
+It prints `ready` with the number of rows and then `listening 127.0.0.1 8787`.
+
+## 3. systemd
+
+```bash
+sudo useradd --system --no-create-home cuttle
+sudo install -d /opt/cuttlesearch
+sudo install -m755 trine/build/cuttlesearch-host-nodb /opt/cuttlesearch/cuttlesearch-host
+sudo install -m644 trine/build/*.tbin docs.rows /opt/cuttlesearch/
+sudo cp deploy/cuttlesearch.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cuttlesearch
+```
+
+To follow a CuttleDB table, name it in `ExecStart` in place of `docs.rows`. A password goes in a file that only root can
+read, holding the line `CUTTLEDB_TOKEN=...`, and the unit names it with `EnvironmentFile=/etc/cuttlesearch.env`. The two
+services can start in any order: CuttleSearch waits ten seconds for the database, then ends, and systemd starts it again.
+
+The unit runs as a user with no rights, on a file system it cannot write. One hardening switch must stay off:
+`MemoryDenyWriteExecute`, because Trine compiles its programs in memory at the start.
+
+## 4. Docker
+
+```bash
+docker build -f deploy/Dockerfile -t cuttlesearch:1.0.0 .      # after a Linux build of the README's steps
+docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.0.0
+```
+
+## 5. On the internet: a proxy in front
+
+CuttleSearch has no TLS, no passwords and no rate limit. [`nginx.conf`](https://github.com/mikedconcepcion/CuttleSearch/blob/v1.0.0/deploy/nginx.conf) is a template that adds them: it
+ends TLS, limits each address to 10 searches a second, and passes the rest to `127.0.0.1:8787`. A CDN in front works
+too; search replies can be cached by their address.
+
+What the program does for itself: 256 connections side by side, 10 seconds for a request to arrive, 5 seconds for a
+client that stops reading, a request line of 8,192 bytes. So a slow client holds its own connection and no other's.
+
+Pages of another site can read the replies only with `--allow-origin https://that.site` (or `any`).
+
+## 6. What it can and cannot do
+
+- **No request writes, loads or starts anything.** The files and tables are named on the command line, and CuttleSearch
+  only reads them.
+- The query is cleaned of control bytes, `"` and `\` (`q`) before it is used or sent back.
+- Everything in the index can be found by whoever can reach the port. Put in it only what they may read.
+
+## Before you open it
+
+- [ ] The port is reachable only through the proxy (the default address does that on one machine).
+- [ ] TLS, and a rate limit, at the proxy; a key there if the data is not public.
+- [ ] A user with no rights, a read-only file system.
+- [ ] `/health` watched, and its `follows` field too if a table is followed.
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks/ -->
+
+# How the speeds were measured
+
+One machine: Ryzen 5 4600G (6 cores), 32 GB, Windows 11, power plan "High performance". Each comparison ran in one
+sitting with the sides in turn, five rounds unless said otherwise, and the figures are medians. Under 1 in the column
+"over" means CuttleSearch was faster. The passages are private documents, so the drivers are not in this repository:
+take the figures as one careful measurement on one machine, and measure on your own documents before deciding.
+
+## Against Tantivy 0.25.0, in process (2026-12-30)
+
+60,000 passages, the ten best rows, microseconds a query. Both answer the same questions, and every
+answer was checked against an exact ranking by its own rules (Tantivy rounds the length of a document).
+
+| | CuttleSearch | Tantivy | over |
+|---|---|---|---|
+| three words, never searched before | 121 | 75.2 | **1.62** |
+| a rare word, never searched before | 5.54 | 2.95 | **1.88** |
+| a common word, never searched before | 94.2 | 63.7 | **1.48** |
+| three words, again | 59.4 | 74.4 | 0.80 |
+| a rare word, again | 1.80 | 3.02 | 0.59 |
+| a common word, again | 1.29 | 63.6 | 0.02 |
+| building the index, ms | 180 | 296 | 0.61 |
+
+CuttleSearch keeps the scores of a word it has met, so a word searched again costs less; Tantivy computes them each
+time. Tantivy's index lives on disk and can be far larger than memory; this one cannot.
+
+## Against Meilisearch 1.60.1, over HTTP (2026-12-26, an earlier build of 1.0.0's engine)
+
+Two collections; one client, a new connection a request; milliseconds. Meilisearch with its default settings.
+
+| | CuttleSearch | Meilisearch |
+|---|---|---|
+| the smaller collection: half of the searches within | 0.95 | 3.19 |
+| 99 of 100 within | 2.44 | 8.28 |
+| the larger collection: half of the searches within | 3.57 | 8.10 |
+| 99 of 100 within | 8.20 | 40.73 |
+| most memory used, smaller and larger | 26 MB, 132 MB | 454 MB, 1,003 MB |
+| requests a second, 8 clients, smaller and larger | 1,654, 328 | 1,642, 249 |
+
+Over one kept connection Meilisearch's halves are 2.55 and 7.06 ms. It does much more than this program: typo
+tolerance, facets, documents added while it runs, an index on disk.
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/build/ -->
+
+# CuttleSearch's engine and server
+
+The engine is written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine), a sandboxed
+virtual machine with a compiler inside. At start, Trine checks its four programs and compiles them to machine code. The
+server around them (files, HTTP, worker threads) is C.
+
+| folder | what is in it |
+|---|---|
+| `analyzer/` | words: Unicode 6.1 folding as SQLite's unicode61 does it, and Porter's endings |
+| `index/` | `build` makes the index of a slice of the rows, `merge` joins the slices |
+| `query/` | `qtok` cuts a query into words, `find` ranks the rows |
+| `host/` | the server in C, its build script and its checks |
+
+## Build
+
+You need Python 3 and a C compiler, MSYS2's mingw64 `gcc` on Windows and `clang` on Linux (x86-64).
+
+On Linux, first name the compiler, with a setting that Trine 1.1.2 leaves out and older systems such as Ubuntu 22.04
+need:
+
+```bash
+printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE "$@"\n' > trine-cc && chmod +x trine-cc && export CC="$PWD/trine-cc"
+```
+
+Then Trine, and CuttleSearch on it:
+
+```bash
+git clone --branch v1.1.2 https://github.com/mikedconcepcion/Trine
+git clone https://github.com/mikedconcepcion/CuttleSearch
+(cd Trine && ./build.sh)
+cd CuttleSearch/trine
+CS_DB=none TRINE_SRC=../../Trine sh host/build.sh                    # cuttlesearch-host-nodb: no database in it
+TRINE_SRC=../../Trine CDB_SRC=../../CuttleDB/trine sh host/build.sh  # cuttlesearch-host: reads CuttleDB snapshots
+```
+
+The second needs a checkout of [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) beside it. The whole build takes
+about a minute and a half.
+
+`CS_DB=none` leaves CuttleDB out: that program is `cuttlesearch-host-nodb`, and what needs a database (`snap:FILE`,
+`filter=`) is refused by name. Following a CuttleDB table (`cuttledb:HOST:PORT/TABLE`) needs a running CuttleDB, and
+none built in.
+
+## Check
+
+`CS_HOST` names the program to check and `TRINE_SRC` Trine's checkout, both as full paths:
+
+```bash
+python -I host/list_check.py       # a word's kept list gives what walking the index gives
+python -I host/phrase_check.py     # phrases, against a reference in Python
+python -I host/heap_check.py       # the best rows, in order, for any number asked
+python -I host/cover_check.py      # the rows of a query with no order
+python -I host/live_check.py       # 6,000 HTTP requests answered as version 0.9 answered them (needs CuttleDB built in)
+python -I host/filter_check.py     # `filter=`, the same way (needs CuttleDB built in)
+python -I host/secure_check.py     # slow and idle clients, the origin header (needs CuttleDB built in)
+python -I host/follow_check.py     # following a table: right, soon, through every fault (needs a CuttleDB server)
+```
+
+`follow_check` starts servers of its own from the program that `CUTTLEDB_SERVER_BIN` names; without it, from a CuttleDB
+checkout beside this one. It takes about four minutes, or name one of its parts.
+
+All their data is made up. Most take `--control NAME`, a fault put in on purpose: the check has to find it.
+
+## Two rules the comments name
+
+- **The hot-loop rule.** A loop that runs once a row keeps its references in `r16`, `r21` and `r28`. The compiler checks
+  those once, before the loop, and not at every access.
+- **The placement rule.** Where the compiled code falls in memory changes a query's time by up to 17%. New code goes
+  after everything else in `find.tasm`.
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading/ -->
+
+# Upgrading from 0.9.0
+
+1.0.0 answers the same HTTP API with a new engine. A client that works with 0.9.0 keeps working. How the server is
+started has changed, and some rankings have.
+
+## What you have to change
+
+| 0.9.0 | 1.0.0 |
+|---|---|
+| `cuttledb-server cuttlesearch.obin` in the folder of `index.snap` | `cuttlesearch-host snap:index.snap --http 8787` |
+| listens on every address, port 8787 | listens on this machine only; `--http 0.0.0.0:8787` for every address |
+| `index_b.snap` beside it is the collection `b` | `--index b=snap:index_b.snap`; up to 8, any name |
+| any web page may read the replies (`Access-Control-Allow-Origin: *`) | none may, unless `--allow-origin https://your.site`, or `any` as before |
+| starts with no snapshot and answers every search with nothing | stops with a message |
+
+Your snapshots open as they are. The text searched is column 0 of the snapshot's first table, as before.
+
+**There is no in-browser kit for 1.0.0.** The one for 0.9.0 stays at the tag `v0.9.0` (`wasm/`).
+
+## What you may notice
+
+- **The order of results can differ.** `q` ranks as SQLite's FTS5 does. A word found in half of the documents or more
+  weighs almost nothing, so its score prints as `0.0000`; it still finds its documents.
+- `/health` has one more field, `"engine":"Trine 1.1.2"`.
+- `filter=` on an index that did not come from a CuttleDB snapshot is a `400` that says so.
+- New: `match=` takes phrases and word beginnings (`"lazy dog"`, `"riv"*`).
+- New: documents without CuttleDB (`scripts/make_rows.py`).
+- New: with CuttleDB 1.1.0 there's no snapshot to make and no restart. `cuttlesearch-host cuttledb:HOST:PORT/TABLE`
+  follows a table as it changes.
+- A slow or stalled client no longer holds up the others: up to 256 connections are served side by side, and each
+  request has 10 seconds.
+
+<!-- https://mikedconcepcion.github.io/CuttleSearch/docs/changelog/ -->
+
+# Changelog
+
+All notable changes to CuttleSearch are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/), and since 1.0.0
+CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
+
+## [1.0.0] - 2026-12-31
+
+A new engine, written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine). The HTTP API is
+0.9.0's; how the server is started is new. See [Upgrading from 0.9.0](https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading.md).
+
+### Added
+- `match=`: phrases and word beginnings (`"lazy dog"`, `"riv"*`), several joined by OR.
+- Documents from any source: a rows file, and `scripts/make_rows.py` to make one from JSON lines or an SQLite query.
+- An index that follows a CuttleDB table: `cuttledb:HOST:PORT/TABLE` in the place of a file. Changes show in searches a
+  moment later, without a restart; `/health` says whether the table is followed.
+- `--http [ADDR:]PORT`, `--index NAME=ROWS` (up to 8), `--allow-origin ORIGIN|any`.
+- A build with no database in it (`CS_DB=none`).
+- The whole source, the engine included.
+- A collection too large for the server (about 3 million words) is refused at the start, with the limit named.
+
+### Changed
+- `q` ranks as SQLite's FTS5 does (its bm25, its word rules with Porter's endings), so the order of results can differ.
+- The server listens on this machine only unless an address is given, and sends no `Access-Control-Allow-Origin`
+  unless `--allow-origin` says so.
+- The program is `cuttlesearch-host`; `cuttledb-server cuttlesearch.obin` is gone.
+- The snapshot is named at the start; without one the server stops with a message.
+- `mode=vector` and `mode=hybrid` are still answered with `501`; the message now says that they are not supported.
+
+### Fixed
+- One slow client held up every other. Now up to 256 connections are served side by side, each request within 10 s.
+- A parameter after a value longer than its limit was ignored.
+- The deployment guide's example made a number column and lost the text (`body:STRING`; it is `body:2`).
+
+### Not carried over
+- The in-browser kit (`wasm/`) and 0.9.0's program (`server/`) are not in this tree. They stay at the tag `v0.9.0`.
+
+## [0.9.0] — 2026-06-06
+
+Search depth release. The HTTP surface stays read-only by construction; this
+cycle widens what a single read-only request can express.
+
+### Added
+- **Content in hits.** Every `/search` hit now carries the matched document's
+  `text` — the indexed cell, JSON-escaped and snippet-capped (~280 bytes,
+  UTF-8-boundary-safe) — alongside `id` and `score`. Results are usable
+  without a second round-trip. No new wire verb, no write path.
+- **Boolean `filter=` parameter.** `/search?filter=<expr>` accepts a Boolean
+  expression over indexed columns (column-index-addressed predicates, `AND` /
+  `OR` / parentheses, numeric and exact-match string equality), compiled to the
+  read-only `BSEARCH` verb. Combine it with `q` for faceted ranking — the
+  filter selects candidates, `q` ranks within them (RRF-fused) — or use it
+  alone to retrieve every matching row.
+- **Multi-index routing.** One process loads N named snapshots at boot
+  (`default`, `b`, …), each into its own read-only handle; `/search?index=<name>`
+  routes by name against a fixed in-memory roster. Unknown, empty, or absent
+  names fall back to the default index, and the response echoes the `index` that
+  actually answered. The name never touches the filesystem, so `index=../index`
+  is harmless — path traversal is structurally impossible.
+
+### Changed
+- An empty `q=` supplied alongside a `filter` is now treated as *absent* (a
+  filter-only request stays valid) rather than rejected.
+- A malformed `k` (e.g. `k=5x`) honors its leading digits and no longer drops
+  the parameters that follow it.
+
+### Security
+- Full source pass of every parse/route path — injection, path-traversal,
+  length-bound, and overflow surfaces confirmed solid. The read-only-by-
+  construction model is unchanged: no request path can mutate the index, touch
+  the filesystem, or spawn a process.
+
+## [0.8.0] — 2026-06-02
+
+Initial public release: a read-only HTTP search API in pure OctoASM, shipped as
+a copy-and-run binary (the shared `cuttledb-server` engine plus the assembled
+`cuttlesearch.obin` program).
+
+### Added
+- `GET /health` — liveness probe returning service name and version.
+- `GET` / `POST /search?q=<query>` — BM25 full-text ranking over a pre-built,
+  read-only index snapshot loaded at boot.
+- `GET /llms.txt` and `GET /mcp.json` — agent-discovery surfaces (spec-legal
+  markdown billboard + machine-readable MCP tool descriptor).
+- Embeddable WASM kit — the same engine compiled to WebAssembly runs ranked
+  BM25 search in-process inside a Node or browser process, no server.
+- Hardening built into the binary: read-only by construction, method allowlist,
+  request-line size cap, query sanitization (control bytes / `"` / `\`
+  stripped), structured JSON error envelopes, permissive CORS for a public
+  read-only API.

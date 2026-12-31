@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upgrading from 0.9.0 | CuttleSearch</title>
+<meta name="description" content="What a CuttleSearch 0.9.0 user has to change for 1.0.0, and what may look different in the results.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading/">
+<link rel="alternate" type="text/markdown" href="../../docs/upgrading.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="Upgrading from 0.9.0 | CuttleSearch">
+<meta property="og:description" content="What a CuttleSearch 0.9.0 user has to change for 1.0.0, and what may look different in the results.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Upgrading from 0.9.0 | CuttleSearch">
+<meta name="twitter:description" content="What a CuttleSearch 0.9.0 user has to change for 1.0.0, and what may look different in the results.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Upgrading from 0.9.0",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "Upgrading from 0.9.0",
+   "description": "What a CuttleSearch 0.9.0 user has to change for 1.0.0, and what may look different in the results.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/" aria-current="page">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/upgrading.md">This page in Markdown</a></p>
+
+<h1 id="upgrading-from-090">Upgrading from 0.9.0</h1>
+<p>1.0.0 answers the same HTTP API with a new engine. A client that works with 0.9.0 keeps working. How the server is
+started has changed, and some rankings have.</p>
+<h2 id="what-you-have-to-change">What you have to change</h2>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>0.9.0</th>
+<th>1.0.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cuttledb-server cuttlesearch.obin</code> in the folder of <code>index.snap</code></td>
+<td><code>cuttlesearch-host snap:index.snap --http 8787</code></td>
+</tr>
+<tr>
+<td>listens on every address, port 8787</td>
+<td>listens on this machine only; <code>--http 0.0.0.0:8787</code> for every address</td>
+</tr>
+<tr>
+<td><code>index_b.snap</code> beside it is the collection <code>b</code></td>
+<td><code>--index b=snap:index_b.snap</code>; up to 8, any name</td>
+</tr>
+<tr>
+<td>any web page may read the replies (<code>Access-Control-Allow-Origin: *</code>)</td>
+<td>none may, unless <code>--allow-origin https://your.site</code>, or <code>any</code> as before</td>
+</tr>
+<tr>
+<td>starts with no snapshot and answers every search with nothing</td>
+<td>stops with a message</td>
+</tr>
+</tbody>
+</table></div>
+<p>Your snapshots open as they are. The text searched is column 0 of the snapshot's first table, as before.</p>
+<p><strong>There is no in-browser kit for 1.0.0.</strong> The one for 0.9.0 stays at the tag <code>v0.9.0</code> (<code>wasm/</code>).</p>
+<h2 id="what-you-may-notice">What you may notice</h2>
+<ul>
+<li><strong>The order of results can differ.</strong> <code>q</code> ranks as SQLite's FTS5 does. A word found in half of the documents or more
+  weighs almost nothing, so its score prints as <code>0.0000</code>; it still finds its documents.</li>
+<li><code>/health</code> has one more field, <code>"engine":"Trine 1.1.2"</code>.</li>
+<li><code>filter=</code> on an index that did not come from a CuttleDB snapshot is a <code>400</code> that says so.</li>
+<li>New: <code>match=</code> takes phrases and word beginnings (<code>"lazy dog"</code>, <code>"riv"*</code>).</li>
+<li>New: documents without CuttleDB (<code>scripts/make_rows.py</code>).</li>
+<li>New: with CuttleDB 1.1.0 there's no snapshot to make and no restart. <code>cuttlesearch-host cuttledb:HOST:PORT/TABLE</code>
+  follows a table as it changes.</li>
+<li>A slow or stalled client no longer holds up the others: up to 256 connections are served side by side, and each
+  request has 10 seconds.</li>
+</ul>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

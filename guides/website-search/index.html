@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Put a search box on your website | CuttleSearch</title>
+<meta name="description" content="Put a search box on a website of HTML pages: a script that reads them, the search server, and a page with the box, all complete.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/">
+<link rel="alternate" type="text/markdown" href="../../guides/website-search.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="Put a search box on your website | CuttleSearch">
+<meta property="og:description" content="Put a search box on a website of HTML pages: a script that reads them, the search server, and a page with the box, all complete.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Put a search box on your website | CuttleSearch">
+<meta name="twitter:description" content="Put a search box on a website of HTML pages: a script that reads them, the search server, and a page with the box, all complete.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Website search guide",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "Put a search box on your website",
+   "description": "Put a search box on a website of HTML pages: a script that reads them, the search server, and a page with the box, all complete.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/guides/website-search/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/" aria-current="page">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../guides/website-search.md">This page in Markdown</a></p>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#1-read-the-pages">1. Read the pages</a></li><li><a href="#2-start-the-search-server">2. Start the search server</a></li><li><a href="#3-add-the-page">3. Add the page</a></li><li><a href="#when-the-site-changes">When the site changes</a></li><li><a href="#on-the-internet">On the internet</a></li></ul></details>
+<h1 id="put-a-search-box-on-your-website">Put a search box on your website</h1>
+<p>Your site is a folder of HTML pages, and somebody wants to find one of them. This takes a script that reads the folder,
+the search server, and a page with a box in it. All three are here whole, and they run as they are.</p>
+<p>You need Python 3 and CuttleSearch from its <a href="https://github.com/mikedconcepcion/CuttleSearch/releases/latest">releases</a>,
+unpacked. The commands below are run in its folder, and <code>public</code> stands for the folder with your site.</p>
+<h2 id="1-read-the-pages">1. Read the pages</h2>
+<p>Save this as <code>read_pages.py</code>. It writes the pages' words to <code>docs.jsonl</code> for the search server, and <code>pages.json</code> into
+your site. A search answers with a page's number and some of its text, and <code>pages.json</code> is where your own page looks up
+the address and the title that belong to the number.</p>
+<pre><code class="language-python">import json, pathlib, sys
+from html.parser import HTMLParser
+
+class Page(HTMLParser):
+    LEAVE = (&quot;script&quot;, &quot;style&quot;, &quot;nav&quot;, &quot;header&quot;, &quot;footer&quot;)      # the same on every page, so no help in a search
+
+    def __init__(self):
+        super().__init__()
+        self.left, self.in_title, self.title, self.words = 0, False, &quot;&quot;, []
+
+    def handle_starttag(self, tag, attrs):
+        self.left += tag in self.LEAVE
+        self.in_title = tag == &quot;title&quot;
+
+    def handle_endtag(self, tag):
+        self.left -= tag in self.LEAVE
+        self.in_title = False
+
+    def handle_data(self, text):
+        if self.in_title:
+            self.title += text
+        elif not self.left:
+            self.words.append(text)
+
+site, pages = pathlib.Path(sys.argv[1]), {}
+with open(&quot;docs.jsonl&quot;, &quot;w&quot;, encoding=&quot;utf-8&quot;) as docs:
+    for number, file in enumerate(sorted(site.rglob(&quot;*.html&quot;)), 1):
+        page = Page()
+        page.feed(file.read_text(encoding=&quot;utf-8&quot;))
+        address = &quot;/&quot; + file.relative_to(site).as_posix().removesuffix(&quot;index.html&quot;)
+        pages[number] = {&quot;address&quot;: address, &quot;title&quot;: page.title.strip() or address}
+        docs.write(json.dumps({&quot;id&quot;: number, &quot;title&quot;: page.title.strip(),
+                               &quot;body&quot;: &quot; &quot;.join(&quot; &quot;.join(page.words).split())}) + &quot;\n&quot;)
+(site / &quot;pages.json&quot;).write_text(json.dumps(pages), encoding=&quot;utf-8&quot;)
+print(len(pages), &quot;pages&quot;)
+</code></pre>
+<pre><code class="language-bash">python read_pages.py public
+python scripts/make_rows.py docs.jsonl docs.rows
+</code></pre>
+<h2 id="2-start-the-search-server">2. Start the search server</h2>
+<p>A browser lets a page read another address only if that address agrees, so name your site with <code>--allow-origin</code>. While
+you try it out, that is the address of the small web server in step 3:</p>
+<pre><code class="language-bash">./cuttlesearch-host-nodb docs.rows --http 8787 --allow-origin http://localhost:8000
+</code></pre>
+<h2 id="3-add-the-page">3. Add the page</h2>
+<p>Save this as <code>search.html</code> in your site, or put its form and script into a page you have:</p>
+<pre><code class="language-html">&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;title&gt;Search&lt;/title&gt;
+&lt;form&gt;
+  &lt;input type=&quot;search&quot; name=&quot;q&quot; aria-label=&quot;Search this site&quot;&gt;
+  &lt;button&gt;Search&lt;/button&gt;
+&lt;/form&gt;
+&lt;p id=&quot;note&quot; role=&quot;status&quot;&gt;&lt;/p&gt;
+&lt;ol id=&quot;hits&quot;&gt;&lt;/ol&gt;
+&lt;script&gt;
+const server = &quot;http://127.0.0.1:8787&quot;;
+const q = new URLSearchParams(location.search).get(&quot;q&quot;);
+
+async function search() {
+  const [reply, pages] = await Promise.all([
+    fetch(`${server}/search?k=10&amp;q=${encodeURIComponent(q)}`).then(r =&gt; r.json()),
+    fetch(&quot;/pages.json&quot;).then(r =&gt; r.json())]);
+  for (const hit of reply.hits) {
+    const link = document.createElement(&quot;a&quot;), row = document.createElement(&quot;li&quot;);
+    link.href = pages[hit.id].address;
+    link.textContent = pages[hit.id].title;
+    row.append(link, &quot; &quot;, hit.text);          // added as text, so nothing in a page can run here
+    document.querySelector(&quot;#hits&quot;).append(row);
+  }
+  document.querySelector(&quot;#note&quot;).textContent = reply.hits.length ? &quot;&quot; : &quot;No page has these words.&quot;;
+}
+
+if (q) {
+  document.querySelector(&quot;[name=q]&quot;).value = q;
+  search().catch(() =&gt; { document.querySelector(&quot;#note&quot;).textContent = &quot;The search isn't answering.&quot;; });
+}
+&lt;/script&gt;
+</code></pre>
+<pre><code class="language-bash">python -m http.server 8000 --directory public
+</code></pre>
+<p>Open <code>http://localhost:8000/search.html</code> and search. The words end up in the page's address (<code>search.html?q=refund</code>), so
+a search can be linked and the back button works.</p>
+<h2 id="when-the-site-changes">When the site changes</h2>
+<p>Run step 1 again and restart the server; a small site's index is ready in well under a second. If your pages come out
+of a <a href="https://github.com/mikedconcepcion/CuttleDB">CuttleDB</a> table, skip the files and
+<a href="../../docs/api/#data-lifecycle">let the server follow the table</a>.</p>
+<h2 id="on-the-internet">On the internet</h2>
+<p>The search server speaks plain HTTP and listens to its own machine, so a web server such as nginx stands in front of it
+and adds encryption and a limit on how often one visitor may ask. <a href="../../docs/deployment/">Running it on a server</a> has the
+files for that. If nginx passes <code>/search</code> on the same address as your site, set <code>server</code> to <code>""</code> and leave
+<code>--allow-origin</code> out.</p>
+<p>A host that only hands out files, as GitHub Pages does, can't run the search server. It needs a machine of its own, and
+a small one will do.</p>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog | CuttleSearch</title>
+<meta name="description" content="What changed in each version of CuttleSearch, with the faults that were fixed.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/changelog/">
+<link rel="alternate" type="text/markdown" href="../../docs/changelog.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="Changelog | CuttleSearch">
+<meta property="og:description" content="What changed in each version of CuttleSearch, with the faults that were fixed.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/changelog/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Changelog | CuttleSearch">
+<meta name="twitter:description" content="What changed in each version of CuttleSearch, with the faults that were fixed.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Changelog",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/changelog/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "Changelog",
+   "description": "What changed in each version of CuttleSearch, with the faults that were fixed.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/changelog/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/changelog/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/" aria-current="page">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/changelog.md">This page in Markdown</a></p>
+
+<h1 id="changelog">Changelog</h1>
+<p>All notable changes to CuttleSearch are documented here. The format follows
+<a href="https://keepachangelog.com/">Keep a Changelog</a>, and since 1.0.0
+CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).</p>
+<h2 id="100---2026-12-31">[1.0.0] - 2026-12-31</h2>
+<p>A new engine, written in the assembly language of <a href="https://github.com/mikedconcepcion/Trine">Trine</a>. The HTTP API is
+0.9.0's; how the server is started is new. See <a href="../../docs/upgrading/">Upgrading from 0.9.0</a>.</p>
+<h3 id="added">Added</h3>
+<ul>
+<li><code>match=</code>: phrases and word beginnings (<code>"lazy dog"</code>, <code>"riv"*</code>), several joined by OR.</li>
+<li>Documents from any source: a rows file, and <code>scripts/make_rows.py</code> to make one from JSON lines or an SQLite query.</li>
+<li>An index that follows a CuttleDB table: <code>cuttledb:HOST:PORT/TABLE</code> in the place of a file. Changes show in searches a
+  moment later, without a restart; <code>/health</code> says whether the table is followed.</li>
+<li><code>--http [ADDR:]PORT</code>, <code>--index NAME=ROWS</code> (up to 8), <code>--allow-origin ORIGIN|any</code>.</li>
+<li>A build with no database in it (<code>CS_DB=none</code>).</li>
+<li>The whole source, the engine included.</li>
+<li>A collection too large for the server (about 3 million words) is refused at the start, with the limit named.</li>
+</ul>
+<h3 id="changed">Changed</h3>
+<ul>
+<li><code>q</code> ranks as SQLite's FTS5 does (its bm25, its word rules with Porter's endings), so the order of results can differ.</li>
+<li>The server listens on this machine only unless an address is given, and sends no <code>Access-Control-Allow-Origin</code>
+  unless <code>--allow-origin</code> says so.</li>
+<li>The program is <code>cuttlesearch-host</code>; <code>cuttledb-server cuttlesearch.obin</code> is gone.</li>
+<li>The snapshot is named at the start; without one the server stops with a message.</li>
+<li><code>mode=vector</code> and <code>mode=hybrid</code> are still answered with <code>501</code>; the message now says that they are not supported.</li>
+</ul>
+<h3 id="fixed">Fixed</h3>
+<ul>
+<li>One slow client held up every other. Now up to 256 connections are served side by side, each request within 10 s.</li>
+<li>A parameter after a value longer than its limit was ignored.</li>
+<li>The deployment guide's example made a number column and lost the text (<code>body:STRING</code>; it is <code>body:2</code>).</li>
+</ul>
+<h3 id="not-carried-over">Not carried over</h3>
+<ul>
+<li>The in-browser kit (<code>wasm/</code>) and 0.9.0's program (<code>server/</code>) are not in this tree. They stay at the tag <code>v0.9.0</code>.</li>
+</ul>
+<h2 id="090--2026-06-06">[0.9.0] — 2026-06-06</h2>
+<p>Search depth release. The HTTP surface stays read-only by construction; this
+cycle widens what a single read-only request can express.</p>
+<h3 id="added-1">Added</h3>
+<ul>
+<li><strong>Content in hits.</strong> Every <code>/search</code> hit now carries the matched document's
+  <code>text</code> — the indexed cell, JSON-escaped and snippet-capped (~280 bytes,
+  UTF-8-boundary-safe) — alongside <code>id</code> and <code>score</code>. Results are usable
+  without a second round-trip. No new wire verb, no write path.</li>
+<li><strong>Boolean <code>filter=</code> parameter.</strong> <code>/search?filter=&lt;expr&gt;</code> accepts a Boolean
+  expression over indexed columns (column-index-addressed predicates, <code>AND</code> /
+  <code>OR</code> / parentheses, numeric and exact-match string equality), compiled to the
+  read-only <code>BSEARCH</code> verb. Combine it with <code>q</code> for faceted ranking — the
+  filter selects candidates, <code>q</code> ranks within them (RRF-fused) — or use it
+  alone to retrieve every matching row.</li>
+<li><strong>Multi-index routing.</strong> One process loads N named snapshots at boot
+  (<code>default</code>, <code>b</code>, …), each into its own read-only handle; <code>/search?index=&lt;name&gt;</code>
+  routes by name against a fixed in-memory roster. Unknown, empty, or absent
+  names fall back to the default index, and the response echoes the <code>index</code> that
+  actually answered. The name never touches the filesystem, so <code>index=../index</code>
+  is harmless — path traversal is structurally impossible.</li>
+</ul>
+<h3 id="changed-1">Changed</h3>
+<ul>
+<li>An empty <code>q=</code> supplied alongside a <code>filter</code> is now treated as <em>absent</em> (a
+  filter-only request stays valid) rather than rejected.</li>
+<li>A malformed <code>k</code> (e.g. <code>k=5x</code>) honors its leading digits and no longer drops
+  the parameters that follow it.</li>
+</ul>
+<h3 id="security">Security</h3>
+<ul>
+<li>Full source pass of every parse/route path — injection, path-traversal,
+  length-bound, and overflow surfaces confirmed solid. The read-only-by-
+  construction model is unchanged: no request path can mutate the index, touch
+  the filesystem, or spawn a process.</li>
+</ul>
+<h2 id="080--2026-06-02">[0.8.0] — 2026-06-02</h2>
+<p>Initial public release: a read-only HTTP search API in pure OctoASM, shipped as
+a copy-and-run binary (the shared <code>cuttledb-server</code> engine plus the assembled
+<code>cuttlesearch.obin</code> program).</p>
+<h3 id="added-2">Added</h3>
+<ul>
+<li><code>GET /health</code> — liveness probe returning service name and version.</li>
+<li><code>GET</code> / <code>POST /search?q=&lt;query&gt;</code> — BM25 full-text ranking over a pre-built,
+  read-only index snapshot loaded at boot.</li>
+<li><code>GET /llms.txt</code> and <code>GET /mcp.json</code> — agent-discovery surfaces (spec-legal
+  markdown billboard + machine-readable MCP tool descriptor).</li>
+<li>Embeddable WASM kit — the same engine compiled to WebAssembly runs ranked
+  BM25 search in-process inside a Node or browser process, no server.</li>
+<li>Hardening built into the binary: read-only by construction, method allowlist,
+  request-line size cap, query sanitization (control bytes / <code>"</code> / <code>\</code>
+  stripped), structured JSON error envelopes, permissive CORS for a public
+  read-only API.</li>
+</ul>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>

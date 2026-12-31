@@ -1,0 +1,27 @@
+# CuttleSearch
+
+> CuttleSearch is an open-source search server that reads your documents, from any database or none, and answers over HTTP with the best match first.
+
+The current version is 1.0.0. It runs on Windows and Linux (x86-64) and is made by The CuttleSearch Authors under Apache-2.0. It needs no database; CuttleDB is the one whose tables it can follow live.
+
+Before you write code against it: a request is `GET /search?q=words&k=10` and the reply is JSON with `hits`, each an `id`, a `score` and a `text`; no request can write; any of the words matches, best first; there is no typo tolerance and no vector search; a collection holds about 3 million words, in memory.
+
+## Use it
+
+- [Overview](https://mikedconcepcion.github.io/CuttleSearch/index.md): what it is, who it is for, a first search, speed, limits, questions and answers
+- [Website search guide](https://mikedconcepcion.github.io/CuttleSearch/guides/website-search.md): Put a search box on a website of HTML pages: a script that reads them, the search server, and a page with the box, all complete.
+- [HTTP API](https://mikedconcepcion.github.io/CuttleSearch/docs/api.md): Every address, parameter, reply and error of CuttleSearch's read-only HTTP API, and where its index comes from.
+- [Running it on a server](https://mikedconcepcion.github.io/CuttleSearch/docs/deployment.md): How to keep CuttleSearch running with systemd or Docker, and put it on the internet behind nginx with TLS and a rate limit.
+
+## Look closer
+
+- [Benchmarks](https://mikedconcepcion.github.io/CuttleSearch/docs/benchmarks.md): CuttleSearch timed beside Tantivy and Meilisearch on one machine, with the cases it loses and how each was measured.
+- [Build from source](https://mikedconcepcion.github.io/CuttleSearch/docs/build.md): How to build CuttleSearch from source on Windows and Linux, how its engine is laid out, and how to run its checks.
+- [Upgrading from 0.9.0](https://mikedconcepcion.github.io/CuttleSearch/docs/upgrading.md): What a CuttleSearch 0.9.0 user has to change for 1.0.0, and what may look different in the results.
+- [Changelog](https://mikedconcepcion.github.io/CuttleSearch/docs/changelog.md): What changed in each version of CuttleSearch, with the faults that were fixed.
+
+## Elsewhere
+
+- [Source code](https://github.com/mikedconcepcion/CuttleSearch): the engine and the server
+- [CuttleDB](https://mikedconcepcion.github.io/CuttleDB/llms.txt): the database it works with best
+- [All of this in one file](https://mikedconcepcion.github.io/CuttleSearch/llms-full.txt)

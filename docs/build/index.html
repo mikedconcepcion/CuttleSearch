@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CuttleSearch&#x27;s engine and server</title>
+<meta name="description" content="How to build CuttleSearch from source on Windows and Linux, how its engine is laid out, and how to run its checks.">
+<meta name="keywords" content="site search, full-text search, search server, self-hosted search, website search box, BM25, search API, documentation search, search for AI agents, local-first, SQLite FTS5, CuttleDB">
+<meta name="author" content="The CuttleSearch Authors">
+<link rel="canonical" href="https://mikedconcepcion.github.io/CuttleSearch/docs/build/">
+<link rel="alternate" type="text/markdown" href="../../docs/build.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+<link rel="icon" type="image/svg+xml" href="../../icon.svg">
+<link rel="stylesheet" href="../../style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CuttleSearch">
+<meta property="og:title" content="CuttleSearch&#x27;s engine and server">
+<meta property="og:description" content="How to build CuttleSearch from source on Windows and Linux, how its engine is laid out, and how to run its checks.">
+<meta property="og:url" content="https://mikedconcepcion.github.io/CuttleSearch/docs/build/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="CuttleSearch&#x27;s engine and server">
+<meta name="twitter:description" content="How to build CuttleSearch from source on Windows and Linux, how its engine is laid out, and how to run its checks.">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors",
+   "name": "The CuttleSearch Authors",
+   "url": "https://github.com/mikedconcepcion"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "CuttleSearch",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Build from source",
+     "item": "https://mikedconcepcion.github.io/CuttleSearch/docs/build/"
+    }
+   ]
+  },
+  {
+   "@type": "TechArticle",
+   "headline": "CuttleSearch's engine and server",
+   "description": "How to build CuttleSearch from source on Windows and Linux, how its engine is laid out, and how to run its checks.",
+   "url": "https://mikedconcepcion.github.io/CuttleSearch/docs/build/",
+   "mainEntityOfPage": "https://mikedconcepcion.github.io/CuttleSearch/docs/build/",
+   "dateModified": "2026-12-31",
+   "inLanguage": "en",
+   "author": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#authors"
+   },
+   "about": {
+    "@id": "https://mikedconcepcion.github.io/CuttleSearch/#cuttlesearch"
+   },
+   "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+ ]
+}
+</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top">
+<a class="brand" href="../.././"><img src="../../icon.svg" alt="" width="26" height="26">CuttleSearch</a>
+<nav aria-label="Main">
+<a href="../../guides/website-search/">Website search</a>
+<a href="../../docs/api/">HTTP API</a>
+<a href="../../#limits">Limits</a>
+<a href="https://github.com/mikedconcepcion/CuttleSearch">GitHub</a>
+</nav>
+</header>
+
+<div class="frame">
+<nav class="side" aria-label="All pages"><h2>Use it</h2><ul><li><a href="../../guides/website-search/">Website search guide</a></li><li><a href="../../docs/api/">HTTP API</a></li><li><a href="../../docs/deployment/">Running it on a server</a></li></ul><h2>Look closer</h2><ul><li><a href="../../docs/benchmarks/">Benchmarks</a></li><li><a href="../../docs/build/" aria-current="page">Build from source</a></li><li><a href="../../docs/upgrading/">Upgrading from 0.9.0</a></li><li><a href="../../docs/changelog/">Changelog</a></li></ul></nav>
+<main id="main">
+<p class="copy"><a href="../../docs/build.md">This page in Markdown</a></p>
+
+<h1 id="cuttlesearchs-engine-and-server">CuttleSearch's engine and server</h1>
+<p>The engine is written in the assembly language of <a href="https://github.com/mikedconcepcion/Trine">Trine</a>, a sandboxed
+virtual machine with a compiler inside. At start, Trine checks its four programs and compiles them to machine code. The
+server around them (files, HTTP, worker threads) is C.</p>
+<div class="wide"><table>
+<thead>
+<tr>
+<th>folder</th>
+<th>what is in it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>analyzer/</code></td>
+<td>words: Unicode 6.1 folding as SQLite's unicode61 does it, and Porter's endings</td>
+</tr>
+<tr>
+<td><code>index/</code></td>
+<td><code>build</code> makes the index of a slice of the rows, <code>merge</code> joins the slices</td>
+</tr>
+<tr>
+<td><code>query/</code></td>
+<td><code>qtok</code> cuts a query into words, <code>find</code> ranks the rows</td>
+</tr>
+<tr>
+<td><code>host/</code></td>
+<td>the server in C, its build script and its checks</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="build">Build</h2>
+<p>You need Python 3 and a C compiler, MSYS2's mingw64 <code>gcc</code> on Windows and <code>clang</code> on Linux (x86-64).</p>
+<p>On Linux, first name the compiler, with a setting that Trine 1.1.2 leaves out and older systems such as Ubuntu 22.04
+need:</p>
+<pre><code class="language-bash">printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE &quot;$@&quot;\n' &gt; trine-cc &amp;&amp; chmod +x trine-cc &amp;&amp; export CC=&quot;$PWD/trine-cc&quot;
+</code></pre>
+<p>Then Trine, and CuttleSearch on it:</p>
+<pre><code class="language-bash">git clone --branch v1.1.2 https://github.com/mikedconcepcion/Trine
+git clone https://github.com/mikedconcepcion/CuttleSearch
+(cd Trine &amp;&amp; ./build.sh)
+cd CuttleSearch/trine
+CS_DB=none TRINE_SRC=../../Trine sh host/build.sh                    # cuttlesearch-host-nodb: no database in it
+TRINE_SRC=../../Trine CDB_SRC=../../CuttleDB/trine sh host/build.sh  # cuttlesearch-host: reads CuttleDB snapshots
+</code></pre>
+<p>The second needs a checkout of <a href="https://github.com/mikedconcepcion/CuttleDB">CuttleDB</a> beside it. The whole build takes
+about a minute and a half.</p>
+<p><code>CS_DB=none</code> leaves CuttleDB out: that program is <code>cuttlesearch-host-nodb</code>, and what needs a database (<code>snap:FILE</code>,
+<code>filter=</code>) is refused by name. Following a CuttleDB table (<code>cuttledb:HOST:PORT/TABLE</code>) needs a running CuttleDB, and
+none built in.</p>
+<h2 id="check">Check</h2>
+<p><code>CS_HOST</code> names the program to check and <code>TRINE_SRC</code> Trine's checkout, both as full paths:</p>
+<pre><code class="language-bash">python -I host/list_check.py       # a word's kept list gives what walking the index gives
+python -I host/phrase_check.py     # phrases, against a reference in Python
+python -I host/heap_check.py       # the best rows, in order, for any number asked
+python -I host/cover_check.py      # the rows of a query with no order
+python -I host/live_check.py       # 6,000 HTTP requests answered as version 0.9 answered them (needs CuttleDB built in)
+python -I host/filter_check.py     # `filter=`, the same way (needs CuttleDB built in)
+python -I host/secure_check.py     # slow and idle clients, the origin header (needs CuttleDB built in)
+python -I host/follow_check.py     # following a table: right, soon, through every fault (needs a CuttleDB server)
+</code></pre>
+<p><code>follow_check</code> starts servers of its own from the program that <code>CUTTLEDB_SERVER_BIN</code> names; without it, from a CuttleDB
+checkout beside this one. It takes about four minutes, or name one of its parts.</p>
+<p>All their data is made up. Most take <code>--control NAME</code>, a fault put in on purpose: the check has to find it.</p>
+<h2 id="two-rules-the-comments-name">Two rules the comments name</h2>
+<ul>
+<li><strong>The hot-loop rule.</strong> A loop that runs once a row keeps its references in <code>r16</code>, <code>r21</code> and <code>r28</code>. The compiler checks
+  those once, before the loop, and not at every access.</li>
+<li><strong>The placement rule.</strong> Where the compiled code falls in memory changes a query's time by up to 17%. New code goes
+  after everything else in <code>find.tasm</code>.</li>
+</ul>
+
+</main>
+</div>
+<footer>
+<p>CuttleSearch 1.0.0 by The CuttleSearch Authors, open source under Apache-2.0. Page of 2026-12-31.</p>
+<p><a href="../../llms.txt">llms.txt</a> <a href="../../llms-full.txt">llms-full.txt</a>
+<a href="../../sitemap.xml">sitemap.xml</a> <a href="https://github.com/mikedconcepcion/CuttleSearch">Source</a>
+<a href="https://mikedconcepcion.github.io/CuttleDB/">CuttleDB</a>
+<a href="https://github.com/mikedconcepcion/Trine">Trine</a></p>
+</footer>
+</body>
+</html>
