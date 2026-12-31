@@ -4,6 +4,29 @@ All notable changes to CuttleSearch are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and since 1.0.0
 CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
 
+## [Unreleased]
+
+## [1.1.0] - 2026-12-31
+
+### Fixed
+- On Windows the program opens files and folders with names in any script. 1.0.0 answered "cannot open" when a name had
+  letters outside the PC's own code page.
+
+### Added
+- An index can be saved and opened again, so that a program starts without building it: `--write-index FILE`, and
+  `idx:FILE` in the place of the rows. A damaged file is refused at the start.
+- For a program that keeps its texts in CuttleDB and runs `cuttlesearch-host` itself, five lines on its standard input:
+  the index made again from the database's rows (`N`) and saved with them (`W`), rows by their numbers (`G`), and
+  snippets with the found words marked (`P`, `S`). [docs/KEPT.md](docs/KEPT.md) has them with a session to follow.
+- `--db` starts the database with the program, not at its first line.
+- On Windows the program's file shows its name, version and origin in its Properties.
+
+### Changed
+- The program reads one more file from its folder, `snip.tbin`. Copy all five `.tbin` files when you move it.
+- The released Linux program has everything linked in and no longer depends on the system's C library. 1.0.0's needed
+  glibc 2.34 or newer.
+- It is built with CuttleDB 1.2.0, whose saved files carry a checksum.
+
 ## [1.0.0] - 2026-12-31
 
 A new engine, written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine). The HTTP API is

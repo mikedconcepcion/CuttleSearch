@@ -12,12 +12,21 @@ int filter_have(void) { return 0; }
 #endif
 
 void filter_jit(int on) { (void)on; }
+void filter_sync(int on) { (void)on; }
+void filter_early(void) { }
 void filter_thread_done(void) { }
 
 const char *filter_line(const char *cmd, int *n)
 {
     (void)cmd; (void)n;
     return NULL;
+}
+
+int filter_line_to(const char *cmd, char *buf, int cap)
+{
+    (void)cmd;
+    if (cap > 0) buf[0] = 0;
+    return 0;
 }
 
 int filter_load(const char *path, uint8_t **rows, size_t *n, char *err, size_t errn)

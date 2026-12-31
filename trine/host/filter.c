@@ -13,16 +13,25 @@ static int started, use_jit = 1;
 int filter_have(void) { return 1; }
 void filter_jit(int on) { use_jit = on; }
 void filter_thread_done(void) { cdb_thread_done(); }
+void filter_sync(int on) { cdb_snapshot_sync(on); }
+void filter_early(void)
+{
+    cdb_compile_late(1);
+    if (!started && !cdb_init_builtin(use_jit)) started = 1;
+}
 static char reply[1 << 17];     /* a line is at most 64 KB (CuttleDB), and so is a row */
 
-static int line(const char *cmd)        /* one command line; the reply without its line end; its length */
+static int line_to(const char *cmd, char *buf, int cap)     /* the reply without its line end; its length */
 {
-    int r = cdb_exec_line(cmd, reply, (int)sizeof reply - 1);
+    int r = cdb_exec_line(cmd, buf, cap - 1);
     if (r < 0) r = 0;
-    while (r && (reply[r - 1] == '\n' || reply[r - 1] == '\r')) r--;
-    reply[r] = 0;
+    while (r && (buf[r - 1] == '\n' || buf[r - 1] == '\r')) r--;
+    buf[r] = 0;
     return r;
 }
+
+int filter_line_to(const char *cmd, char *buf, int cap) { return line_to(cmd, buf, cap); }
+static int line(const char *cmd) { return line_to(cmd, reply, (int)sizeof reply); }
 
 const char *filter_line(const char *cmd, int *n)
 {

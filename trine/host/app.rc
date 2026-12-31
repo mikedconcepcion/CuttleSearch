@@ -1,0 +1,30 @@
+// What Windows shows of the program (its Properties, Task Manager), and its manifest. VERSION_TEXT and VERSION_NUMS
+// come from build.sh, which reads them where the program itself has them.
+#include <winver.h>
+1 24 "app.manifest"
+1 VERSIONINFO
+FILEVERSION VERSION_NUMS
+PRODUCTVERSION VERSION_NUMS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "The CuttleSearch Authors"
+      VALUE "FileDescription", "CuttleSearch, a full-text search engine"
+      VALUE "FileVersion", VERSION_TEXT
+      VALUE "InternalName", "cuttlesearch-host"
+      VALUE "OriginalFilename", "cuttlesearch-host.exe"
+      VALUE "ProductName", "CuttleSearch"
+      VALUE "ProductVersion", VERSION_TEXT
+      VALUE "LegalCopyright", "The CuttleSearch Authors. Apache License 2.0"
+      VALUE "Comments", "https://github.com/mikedconcepcion/CuttleSearch"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

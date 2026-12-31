@@ -1,12 +1,16 @@
 /* cuttlesearch-host: rows in, an index built in this process, queries answered by Trine.
  *
  *   cuttlesearch-host <rows> [--http [ADDR:]PORT [--index NAME=ROWS]... [--allow-origin ORIGIN|any]]
- *                     [--k N | --workers W --slices S] [--nojit] [--dump-index FILE] [--programs DIR]
- *                     [--prog NAME=FILE] [--control NAME]
+ *                     [--k N | --workers W --slices S] [--nojit] [--dump-index FILE] [--write-index FILE]
+ *                     [--db] [--programs DIR] [--prog NAME=FILE] [--control NAME]
  *
  * Workers: by default the physical cores, at most one per 64 KB of text (index.h); they take the slices from a
- * queue. --k N means N workers and N slices. The programs (build, merge, qtok and find .tbin) come from DIR, by
+ * queue. --k N means N workers and N slices. The programs (build, merge, qtok, find and snip .tbin) come from DIR, by
  * default this program's own folder; --prog replaces one.
+ *
+ * --write-index FILE saves the index built (idxfile.h), and `idx:FILE` in the place of <rows> starts from such a file
+ * and builds nothing: `ready <rows> <read ms> <jit|interpreted> 0 0`. A damaged file is refused. --db starts CuttleDB
+ * with the program, for lines D that come at once.
  *
  * Wherever rows are named, `snap:FILE` names a CuttleDB snapshot instead: it is loaded into CuttleDB in this process,
  * its table 0's column 0 is the text, and `filter=` works on that index. `cuttledb:HOST:PORT/TABLE` names a table of
@@ -24,12 +28,15 @@
  *                   A = <rowid>...: as A +, the rows alone in no order with scores of zero
  *   D <line>        a CuttleDB command, run by CuttleDB in this process -> D <its reply>
  *   I               the lists held -> I lists <eight counts>
+ *   N, W, G, P, S   the index made again from CuttleDB's rows and saved, rows by number, snippets (keep.h)
  *   -> R <rows> <matched> <steps> <ns> { <rowid> <score Q44> }...   best first
  *   -> E <reason>
  * --control is for the checks only: it plants the named fault, which a check then has to find. */
 #include "api.h"
 #include "filter.h"
+#include "idxfile.h"
 #include "index.h"
+#include "keep.h"
 #include "follow.h"
 #include "net.h"
 #include "linein.h"
@@ -37,6 +44,7 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
+#include "snip.h"
 #include "brainidx.h"
 #include "query.h"
 #include <pthread.h>
@@ -78,11 +86,42 @@ static uint8_t *slurp(const char *path, size_t *len)
 
 #define SLICES_PER_WORKER 1     /* slices a worker takes, by default (3a addendum 2) */
 
-#define NPROG 4
-static const char *NAMES[NPROG] = { "build", "merge", "qtok", "find" };
-
+#define NPROG 5
+static const char *NAMES[NPROG] = { "build", "merge", "qtok", "find", "snip" };
 
 /* rows -> an index built in this process -> its query VMs. *wk, *sl: the workers and slices used. */
+static const char *write_index;         /* --write-index FILE: the index built, framed (idxfile.h) */
+
+/* idx:FILE: an index read from its file, nothing built. check 0 is a control. */
+static Bytes file_bound;                /* the file's rows as its database holds them (bound.h) */
+
+static void *sum_thread(void *late) { return idxfile_sum_ok(late) ? late : NULL; }
+
+static Query *open_file(const char *path, const Prog *prog, int jit, int check)
+{
+    char err[400] = "";
+    Bytes idx;
+    uint64_t rows, tag;
+    IdxSum late;
+    pthread_t th;
+    int beside = 0;
+    if (check ? idxfile_read_late(path, &idx, &file_bound, &rows, &tag, &late, err, sizeof err)
+              : idxfile_read(path, &idx, &file_bound, &rows, &tag, 0, err, sizeof err)) die(err);
+    if (check) beside = !pthread_create(&th, NULL, sum_thread, &late);  /* the sum beside the load */
+    Query *q = query_open(prog[2], prog[3], &idx, jit, err, sizeof err);
+    if (check) {                                /* before `ready`, and before anything is answered */
+        void *ok = NULL;
+        if (beside) pthread_join(th, &ok); else ok = sum_thread(&late);
+        if (!ok) {
+            snprintf(err, sizeof err, "the index file %s is damaged (its checksum does not hold)", path);
+            die(err);
+        }
+    }
+    if (!q) die(err);
+    if (check && query_rows(q) != rows) die("the index file's rows are not as many as its header says");
+    free(idx.b);
+    return q;
+}
 
 static Query *open_rows(const uint8_t *rows, size_t rn, int workers, int slices, const Prog *prog, int jit,
                         int drop_last, const char *dump, int *wk, int *sl)
@@ -98,6 +137,12 @@ static Query *open_rows(const uint8_t *rows, size_t rn, int workers, int slices,
     if (dump) {
         FILE *f = fopen(dump, "wb");
         if (!f || fwrite(idx.b, 1, idx.n, f) != idx.n || fclose(f)) die("cannot write the index");
+    }
+    if (write_index) {
+        char e2[400] = "";
+        Bytes bound = { NULL, 0 };
+        if (idxfile_write(write_index, &idx, &bound, query_rows(q), fnv64(rows, rn), e2, sizeof e2)) die(e2);
+        free(bound.b);
     }
     free(idx.b);
     *wk = workers; *sl = slices;
@@ -141,6 +186,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--lists") && i + 1 < argc) query_lists(atol(argv[++i]));
         else if (!strcmp(argv[i], "--windows") && i + 1 < argc) query_windows(atol(argv[++i]));
         else if (!strcmp(argv[i], "--dump-index") && i + 1 < argc) dump = argv[++i];
+        else if (!strcmp(argv[i], "--write-index") && i + 1 < argc) write_index = argv[++i];
+        else if (!strcmp(argv[i], "--db")) filter_early();      /* the lines D come at once */
         else if (!strcmp(argv[i], "--programs") && i + 1 < argc) dir = argv[++i];
         else if (!strcmp(argv[i], "--control") && i + 1 < argc) control = argv[++i];
         else if (!strcmp(argv[i], "--http") && i + 1 < argc) http = argv[++i];
@@ -156,7 +203,7 @@ int main(int argc, char **argv)
             char *eq = strchr(argv[++i], '=');
             int w = -1;
             for (int p = 0; eq && p < NPROG; p++) if ((size_t)(eq - argv[i]) == strlen(NAMES[p]) && !strncmp(argv[i], NAMES[p], strlen(NAMES[p]))) w = p;
-            if (w < 0) die("--prog NAME=FILE, NAME one of build, merge, qtok, find");
+            if (w < 0) die("--prog NAME=FILE, NAME one of build, merge, qtok, find, snip");
             over[w] = eq + 1;
         } else if (argv[i][0] != '-' && !rows_path) rows_path = argv[i];
         else die("usage: cuttlesearch-host <rows> [--k N] [--nojit] [--dump-index FILE] [--programs DIR] [--prog NAME=FILE]");
@@ -187,17 +234,22 @@ int main(int argc, char **argv)
         prog[p].b = slurp(path, &prog[p].n);
     }
     size_t rn = 0;
-    int hid = -1, live = follow_is(rows_path);
-    uint8_t *rows = live ? NULL : source(rows_path, &rn, &hid);
+    int hid = -1, from_file = !strncmp(rows_path, "idx:", 4);
+    int live = follow_is(rows_path);
+    uint8_t *rows = from_file || live ? NULL : source(rows_path, &rn, &hid);
     if (live && (!http || dump)) die("cuttledb:HOST:PORT/TABLE is for --http");
 
     char err[400] = "";
     uint64_t t0 = now_ns();
     int wk = 0, sl = 0, w2, s2;
+    if (from_file && (http || dump || write_index)) die("idx:FILE is for the line protocol, and nothing is built from it");
     if (!strcmp(control, "noidxvalid")) idx_validate(0);        /* a control: the index's numbers are trusted */
-    if (!strcmp(control, "chunkslip")) idx_chunkslip(1);        /* a control: step 4a-4d-4's planted fault */
+    if (!strcmp(control, "chunkslip")) idx_chunkslip(1);        /* a control: a planted fault */
     if (!strcmp(control, "phrase-first")) query_phrase_control(1); /* a control */
     if (!strcmp(control, "markskip")) idx_mark_skip(1);           /* a control */
+    if (!strcmp(control, "nosentinel")) snip_no_zero(1);          /* a control */
+    if (!strcmp(control, "notri")) snip_tri_control(1);           /* controls */
+    if (!strcmp(control, "tri3")) snip_tri_control(2);
     if (!strcmp(control, "list-short")) query_list_control(1); /* a control: a list one row short */
     if (!strcmp(control, "head-skip")) query_list_control(2);  /* a control: a head read one entry late */
     if (!strcmp(control, "bulk-short")) query_list_control(3); /* a control: lists an entry short */
@@ -207,7 +259,8 @@ int main(int argc, char **argv)
                           : NULL;
     if (live && !follow) die(err);
     Query *q = live ? NULL
-             : open_rows(rows, rn, workers, slices, prog, jit, !strcmp(control, "drop-last"), dump, &wk, &sl);
+             : from_file ? open_file(rows_path + 4, prog, jit, strcmp(control, "noidxcheck") && idx_validating())
+                         : open_rows(rows, rn, workers, slices, prog, jit, !strcmp(control, "drop-last"), dump, &wk, &sl);
     for (int j = 0; j < nnamed; j++) {
         named[j].follow = NULL;
         if (follow_is(named[j].path)) {
@@ -251,6 +304,8 @@ int main(int argc, char **argv)
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
     char *line = NULL; size_t cap = 0, n;
+    Keep keep = { .prog = prog, .jit = jit, .workers = workers, .slices = slices, .made = { .hid = -1 },
+                  .part = &file_bound };
     while (line_in(stdin, &line, &cap, &n)) {
         if (!n) continue;
         if (strlen(line) != n) {                                /* a text protocol: no line holds a NUL byte */
@@ -267,6 +322,7 @@ int main(int argc, char **argv)
             fflush(stdout);
             continue;
         }
+        if (keep_line(&keep, line, n, &q, stdout)) continue;
         if (line[0] == 'I' && n == 1) {                         /* The lists held */
             uint64_t lb = 0, lw = 0, lu = 0, lh = 0, lk = 0, ld = 0, ls = 0, lo = 0;
             query_list_stats(q, &lb, &lw, &lu, &lh, &lk, &ld, &ls, &lo);

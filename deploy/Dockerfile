@@ -1,7 +1,7 @@
-# CuttleSearch in a container: the program and its four .tbin files, no compiler and no source.
+# CuttleSearch in a container: the program and its five .tbin files, no compiler and no source.
 # Needs a LINUX build in trine/build first (README.md, Build). From the repository's root:
-#   docker build -f deploy/Dockerfile -t cuttlesearch:1.0.0 .
-#   docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.0.0
+#   docker build -f deploy/Dockerfile -t cuttlesearch:1.1.0 .
+#   docker run --rm --read-only -p 127.0.0.1:8787:8787 -v "$PWD/docs.rows:/data/docs.rows:ro" cuttlesearch:1.1.0
 FROM debian:trixie-slim
 RUN useradd --system --no-create-home --uid 10001 cuttle
 WORKDIR /opt/cuttlesearch

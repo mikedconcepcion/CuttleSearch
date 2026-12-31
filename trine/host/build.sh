@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build cuttlesearch-host (steps 3a and 3b) and the four programs it runs, into ../build:
+# Build cuttlesearch-host (steps 3a and 3b) and the programs it runs, into ../build:
 #   sh host/build.sh   -> ../build/cuttlesearch-host.exe, build.tbin, merge.tbin, qtok.tbin, find.tbin, snip.tbin
 # TRINE_SRC names the Trine checkout (default: beside this repo); its library comes from `./build.sh lib` there.
 # TRINE_KIT=DIR (Trine Phase 135) builds from Trine's release kit instead, and reads no file of Trine's tree: the
@@ -45,14 +45,23 @@ sh "$here/../index/build.sh" >/dev/null     # it assembles with $TRINE too
 cat "$here/../query/qtok.tasm" "$an/tokenize.tasm" "$an/porter.tasm" "$an/uni61_tables.tasm" > "$out/qtok.tasm"
 "$TRINE" asm "$out/qtok.tasm" -o "$out/qtok.tbin"
 "$TRINE" asm "$here/../query/find.tasm" -o "$out/find.tbin"
+cat "$here/../query/snip.tasm" "$an/tokenize.tasm" "$an/porter.tasm" "$an/uni61_tables.tasm" > "$out/snip.tasm"
+"$TRINE" asm "$out/snip.tasm" -o "$out/snip.tbin"
 [ -n "${TRINE_KIT:-}" ] || (cd "$TRINE_SRC" && ./build.sh lib >/dev/null)
 # On Windows the host is linked whole (since 1.0.0): a host that needs
 # libwinpthread-1.dll takes one planted in the current folder before the one on PATH.
 # Off Windows -std=c11 alone hides the system calls the host uses.
 case "$(uname -s)" in MINGW*|MSYS*) whole=-static ;; *) whole=-D_DEFAULT_SOURCE ;; esac
-SRC="main index query memhost brainidx idxcheck api net wire followsrc follow"; MORE=linein; MCDEF=
+SRC="main index query memhost brainidx idxcheck api net wire followsrc follow linein idxfile bound stamp remake readrows kept snip keep"; MORE=; MCDEF=
 files() { for f in "$@"; do printf '%s\n' "$here/$f.c"; done; }
+# On Windows the file says what it is, and opens names in any script (app.rc, app.manifest).
+RES=
+case "$(uname -s)" in MINGW*|MSYS*)
+  v=$(sed -n 's/^#define CS_VERSION "\([0-9.]*\).*/\1/p' "$here/api.h"); RES="$out/app.o"
+  [ -n "$v" ] || { echo "host/build.sh: no CS_VERSION in host/api.h" >&2; exit 1; }
+  (cd "$here" && ${WINDRES:-windres} "-DVERSION_TEXT=\\\"$v\\\"" "-DVERSION_NUMS=$(printf %s "$v" | tr . ,),0" app.rc -o "$RES") ;;
+esac
 $CC -std=c11 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -O2 -g -I"$TINC" $DBINC $MCDEF \
-    ${HOST_CFLAGS:-} $whole -o "$out/${HOST_NAME:-cuttlesearch-host}" $(files $SRC) "$DBSRC" $(files $MORE) \
+    ${HOST_CFLAGS:-} $whole -o "$out/${HOST_NAME:-cuttlesearch-host}" $(files $SRC) "$DBSRC" $(files $MORE) $RES \
     $DBLIB "$TLIB" -lpthread -lm $NETLIB
 echo "built $out/${HOST_NAME:-cuttlesearch-host}"

@@ -19,7 +19,7 @@ those three words in a row.
 The usual cure is a search server with a machine of its own, settings to learn and a job that keeps feeding it copies.
 That's a lot of furniture for one box.
 
-CuttleSearch is one program, with four small files beside it, that reads your documents, builds its index as it starts
+CuttleSearch is one program, with five small files beside it, that reads your documents, builds its index as it starts
 and puts the pages that hold those words in order, the likeliest first.
 
 ## Who it's for
@@ -98,7 +98,8 @@ the options are in [docs/API.md](docs/API.md#data-lifecycle).
 | another collection of the same server | `/search?q=fox&index=posts` (started with `--index posts=posts.rows`) |
 
 The whole contract is in [docs/API.md](docs/API.md); running it on a server in [deploy/DEPLOY.md](deploy/DEPLOY.md);
-coming from 0.9 in [docs/UPGRADING.md](docs/UPGRADING.md).
+coming from 0.9 in [docs/UPGRADING.md](docs/UPGRADING.md). A program that keeps its texts in CuttleDB can save the index
+beside them and start without building it: [docs/KEPT.md](docs/KEPT.md).
 
 ## Options
 

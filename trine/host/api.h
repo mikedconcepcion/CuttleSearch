@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CS_VERSION "1.0.0"
+#define CS_VERSION "1.1.0"
 
 typedef struct {
     const char *name;                   /* "default", or the NAME of --index NAME=ROWS */

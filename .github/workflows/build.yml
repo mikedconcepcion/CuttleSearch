@@ -15,7 +15,7 @@ permissions:
 
 env:
   TRINE_TAG: v1.1.2          # the Trine release the engine is checked on
-  CUTTLEDB_TAG: v1.1.0       # the CuttleDB that is followed, and that reads snapshots in the form with a database
+  CUTTLEDB_TAG: v1.2.0       # the CuttleDB that is followed, and that reads snapshots in the form with a database
 
 jobs:
   build:
@@ -63,6 +63,8 @@ jobs:
           "$CC" --version
           export TRINE_SRC="$ROOT/.trine"
           (cd .trine && ./build.sh)
+          # on Linux everything is linked in, so that the program runs beside any system library
+          if [ "$RUNNER_OS" = Linux ]; then export HOST_CFLAGS=-static; fi
           CS_DB=none sh trine/host/build.sh
           CDB_SRC="$ROOT/.cuttledb/trine" sh trine/host/build.sh
           ls -l trine/build
@@ -79,6 +81,7 @@ jobs:
           for c in live filter secure; do
             CS_HOST="$B/cuttlesearch-host$EXE" python -I "$C/${c}_check.py"
           done
+          python -I -X utf8 "$C/keep_check.py" "$B/cuttlesearch-host$EXE"
 
       - name: Check that it follows a CuttleDB table
         env:
@@ -96,7 +99,8 @@ jobs:
         run: |
           mkdir -p "out/$D/scripts"
           cp "trine/build/cuttlesearch-host-nodb$EXE" "trine/build/cuttlesearch-host$EXE" "out/$D/"
-          cp trine/build/build.tbin trine/build/merge.tbin trine/build/qtok.tbin trine/build/find.tbin "out/$D/"
+          cp trine/build/build.tbin trine/build/merge.tbin trine/build/qtok.tbin trine/build/find.tbin \
+             trine/build/snip.tbin "out/$D/"
           cp LICENSE README.md "out/$D/"
           cp scripts/make_rows.py "out/$D/scripts/"
           cd out
