@@ -1,138 +1,171 @@
 # CuttleSearch
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![deps](https://img.shields.io/badge/dependencies-zero-brightgreen)](#requirements)
 
-> **An open-source search engine you point at your data — full-text,
-> vector, and hybrid ranking with a structured-token analyzer, served
-> over a small, hardened HTTP API. Zero external dependencies.**
+**A search box that finds the page, in one small program.**
 
-CuttleSearch is developer **search infrastructure** — the
-Elasticsearch / Meilisearch / Typesense lane. It indexes documents and
-serves ranked search over them. Both humans and LLM agents are
-first-class clients of the same open API.
+Hand it your documents, from any database or none, and it answers searches over HTTP with the best match first.
 
-> **Status — v0.9.0.** The shipped binary (`server/cuttlesearch.obin` on
-> the `cuttledb-server` engine) serves **read-only** search today —
-> `GET /health`, `GET`/`POST /search`, plus `GET /llms.txt` and
-> `GET /mcp.json` for agent discovery. Retrieval covers BM25 full-text
-> (`q`), a Boolean `filter=` expression over indexed columns, and
-> **multi-index routing** (`index=`); every hit now carries the matched
-> document's `text` snippet alongside `id`/`score`. Vector + hybrid
-> ranking, the structured-token analyzer, the query DSL (sort /
-> pagination), and attached mode are proven in the dependency-free
-> reference engine + bench and are being brought into the binary along
-> the [roadmap](ROADMAP.md). The feature sections below describe the
-> product target; this callout is the ground truth of the binary right
-> now.
+Works with any database, best with [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) |
+runs on [Trine](https://github.com/mikedconcepcion/Trine)
 
-See [DEFINITION.md](DEFINITION.md) for what it is (and isn't),
-[ROADMAP.md](ROADMAP.md) for where it's going, and
-[CHANGELOG.md](CHANGELOG.md) for what shipped when.
+## The page was there all along
 
-## How it ships
+Someone types *late refund delivery* into the search box on your site and gets nothing, although you wrote the page that
+answers it last spring. Your page says "delivery" in one paragraph and "refund" in another, and the box was looking for
+those three words in a row.
 
-CuttleSearch is a **standalone product** that **pairs best with CuttleDB**.
-The engine is `cuttledb-server` (shared with CuttleDB): CuttleDB's column store
-and read-only retrieval live **in-process**, so the search server is one binary
-with nothing else installed. It loads a pre-built index snapshot at boot and
-serves ranked search over it.
+The usual cure is a search server with a machine of its own, settings to learn and a job that keeps feeding it copies.
+That's a lot of furniture for one box.
 
-Pointing the server at a **separate, running CuttleDB** instance (so search
-rides on a database other processes are already writing to) is on the
-[roadmap](ROADMAP.md); today retrieval is in-process over the boot snapshot.
+CuttleSearch is one program, with four small files beside it, that reads your documents, builds its index as it starts
+and puts the pages that hold those words in order, the likeliest first.
 
-## Quickstart
+## Who it's for
 
-CuttleSearch ships the way the rest of the stack ships: a copy-and-run
-binary — the `cuttledb-server` engine plus the assembled program
-(`server/cuttlesearch.obin`). No interpreter, no package install.
+- Your website or your documentation needs a search box, and you'd rather not rent one.
+- Your app has a database already, whichever it is, and its text search isn't good enough.
+- Your AI agent has to look things up in your documents and must not be able to change them. No request here writes a
+  file, changes the index or starts a program.
+- Your documents are private. They stay on the machine you run this on, and the program calls no one but the CuttleDB
+  you point it at, if you do.
+
+It's the wrong tool if people misspell a lot, if your documents aren't in English (word endings follow English rules),
+or if they hold more than about 3 million words. The [limits](#limits) have the rest.
+
+## Try it
+
+Take the program for Windows or Linux from the [releases](https://github.com/mikedconcepcion/CuttleSearch/releases), or
+build it ([below](#build)), then:
 
 ```bash
-# Serve search over a pre-built, read-only index snapshot.
-./scripts/run.sh                                  # Linux/macOS
-bin\cuttledb-server.exe server\cuttlesearch.obin  # Windows
+# 1. your documents, one JSON object a line; only "body" is needed
+cat > docs.jsonl <<'END'
+{"id": 1, "title": "Returns", "body": "If your delivery came late, write to us and we refund the shipping."}
+{"id": 2, "title": "Opening hours", "body": "We are open from nine to six, and on Saturdays until noon."}
+{"id": 3, "title": "Gift cards", "body": "A gift card is good for two years.", "tags": ["gifts"]}
+{"id": 4, "title": "Repairs", "body": "Bring the bicycle in and we look at it the same day."}
+END
+python scripts/make_rows.py docs.jsonl docs.rows
 
-# Query it.
-curl "http://127.0.0.1:8787/search?q=fox+river&k=5"
+# 2. serve them
+trine/build/cuttlesearch-host-nodb docs.rows --http 8787       # in a release's folder: ./cuttlesearch-host-nodb
 
-# Health check.
-curl "http://127.0.0.1:8787/health"
+# 3. search
+curl "http://127.0.0.1:8787/search?q=late+refund+delivery&k=5"
 ```
 
-The index is built **offline** and loaded **read-only at boot** — see
-[docs/API.md](docs/API.md) for the endpoint contract and
-[deploy/DEPLOY.md](deploy/DEPLOY.md) for building a snapshot, the systemd /
-Docker units, and the VPS walkthrough.
-
-## Embeddable (WASM, in-process)
-
-No server, no socket: the same engine compiled to WebAssembly runs ranked
-search **inside your Node or browser process**. Load a pre-built index
-snapshot and query it in-process.
-
-```js
-import { CuttleSearch } from "./wasm/cuttlesearch.mjs";
-
-const cs   = await CuttleSearch.create();
-const hid  = await cs.loadSnapshot(snapshotBytes);   // Uint8Array of index.snap
-const hits = cs.search(hid, "fox river");            // [{ id, score }, ...]
+```json
+{"query":"late refund delivery","k":5,"index":"default","mode":"bm25","took_ms":0,"total":1,
+ "hits":[{"id":1,"score":2.4643,"text":"If your delivery came late, write to us and we refund the shipping."}]}
 ```
 
-The kit (`~350 KB` engine + a thin search layer) lives in
-[**wasm/**](wasm/) — see [wasm/README.md](wasm/README.md). For the **full
-database** surface in-process (create / insert / transactions, not just
-search), use CuttleDB's embed kit.
+Your documents are in SQLite?
 
-## Security model & hardening
+```bash
+python scripts/make_rows.py --sqlite app.db "SELECT id, title, '', body, tags FROM posts" docs.rows
+```
 
-The HTTP surface is **read-only by construction** — the binary hardcodes the
-read-only retrieval verbs, so no request path can mutate the index, touch the
-filesystem, or spawn a process. That property *is* the security model, and
-it's what makes the API safe to expose publicly.
+## Follow a CuttleDB table
 
-Built into the binary today:
+If your documents live in [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) (1.1.0 or later), there's no file to
+make, because you can name the table itself:
 
-- **Read-only by construction** — no request-driven writes, ever.
-- **Method allowlist** — only `GET`/`POST`/`OPTIONS`; anything else → `405` + `Allow`.
-- **Request-line size cap** — oversized request lines rejected with `413`.
-- **Input sanitization** — control bytes, `"`, and `\` are stripped from the
-  query; a CR/LF-free term cannot inject a second command.
-- **Structured JSON error envelopes** on every failure path.
-- **Permissive CORS** (`*`) — appropriate for a public, read-only API.
+```bash
+cuttlesearch-host-nodb cuttledb:127.0.0.1:7780/notes --http 8787
+```
 
-At the edge (see [deploy/DEPLOY.md](deploy/DEPLOY.md)): terminate **TLS** and
-apply **rate limiting** / **auth** with nginx or Cloudflare. In-binary API-key
-auth, a token-bucket rate limiter, a max-connection cap, and graceful shutdown
-are on the [roadmap](ROADMAP.md) — not yet in the shipped binary.
+From then on the search box keeps up with the table. When you insert a row, change one or delete one, searches show it
+a moment later, in about 0.2 seconds with 5,000 rows of 100 words each and 0.6 with 20,000. People go on searching while
+the new index is made, and if the database goes away, the last index answers until it's back (`/health` says so).
 
-See [docs/API.md](docs/API.md) for the endpoint contract.
+It looks for columns named `id`, `title`, `section`, `body` and `tags`. Other names go behind a `?`, and so does a
+condition on the rows, with the whole name in quotes: `"cuttledb:127.0.0.1:7780/notes?body=story&where=public=1"`. All
+the options are in [docs/API.md](docs/API.md#data-lifecycle).
 
-## The structured-token analyzer (roadmap)
+## Searching
 
-A structured-token analyzer keeps config knobs, version strings, error
-codes, file paths, and identifiers (`shard_fanout`, `v3.7.21`,
-`src/vm/interp.c`, `E1054`) as **one token** where a raw tokenizer would
-shatter them — while still emitting the parts so a bare-part query still
-matches ("keep-whole + also-parts"). On code- and config-heavy corpora this
-is decisive. It's proven in the internal reference engine and lands in the
-binary along the [roadmap](ROADMAP.md); today the binary tokenizes via
-CuttleDB's analyzer.
+| you want | ask |
+|---|---|
+| documents with any of these words, best first | `/search?q=fox+river` |
+| a phrase, or the start of a word | `/search?match="lazy dog"` and `/search?match="riv"*` (URL-encoded) |
+| only rows that pass a condition (CuttleDB snapshots) | `/search?q=river&filter=1="news"` (URL-encoded) |
+| another collection of the same server | `/search?q=fox&index=posts` (started with `--index posts=posts.rows`) |
 
-## Requirements
+The whole contract is in [docs/API.md](docs/API.md); running it on a server in [deploy/DEPLOY.md](deploy/DEPLOY.md);
+coming from 0.9 in [docs/UPGRADING.md](docs/UPGRADING.md).
 
-**None.** Copy-and-run: the vendored `cuttledb-server` engine +
-`server/cuttlesearch.obin`, zero external dependencies. The Linux release
-binary is dropped in at `bin/cuttledb-server`; a Windows `bin/cuttledb-server.exe`
-is vendored for local dev — see [bin/README.md](bin/README.md).
+## Options
 
-## Powered by CuttleDB and CuttleSearch
+```
+cuttlesearch-host SOURCE --http [ADDR:]PORT [--index NAME=SOURCE]... [--allow-origin ORIGIN|any]
 
-If you ship a site on this stack, the honest footer badge is **"Powered
-by CuttleDB and CuttleSearch."** The data lives in CuttleDB; the ranked
-search over it is CuttleSearch.
+SOURCE is docs.rows, or snap:FILE (a CuttleDB snapshot), or cuttledb:HOST:PORT/TABLE (a table to follow)
+```
 
-## License
+It listens on this machine only (127.0.0.1) unless `ADDR` says otherwise. `--index` adds up to 8 named collections.
+`--allow-origin` lets one site's pages (or any) read the replies in a browser.
 
-Apache-2.0 — see [LICENSE](LICENSE). Copyright 2025-2026 Mike Dela
-Concepcion.
+## Speed
+
+Timed beside two strong tools on one desktop PC. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has every figure and how it
+was measured.
+
+- Against Meilisearch over HTTP on two collections, half of the searches took 0.95 ms or less against 3.19, and 3.57
+  against 8.10; memory 26 MB against 454, and 132 against 1,003. Meilisearch does more: typo tolerance, facets, updates
+  while it runs.
+- Against Tantivy in process, a search never seen before takes 1.5 to 1.9 times as long; a repeated one 0.02 to 0.80 of
+  the time.
+- It ranks as SQLite's FTS5 ranks, by the same bm25 and word rules, and is checked against it.
+- It starts, builds its index of a few documents and answers in about 20 ms; the index of a large collection takes
+  longer, since it is built at each start.
+
+## Limits
+
+- **The index lives in memory and is made whole.** From a file it is made at start, so new documents mean a new file and
+  a restart, while a CuttleDB table's is made again after each change, beside the one that answers.
+- About 3 million words in all (some 18 MB of text) and 180,000 different words a collection. Past that it refuses to
+  start and says which limit it was.
+- Full-text search only: no typo tolerance, no synonyms, English word endings only (Porter's rules), no vector search.
+  `mode=vector` and `mode=hybrid` answer 501, as in 0.9.
+- 256 connections at once, a request within 10 seconds, a request line of 8,192 bytes, 100 results.
+- No TLS, passwords or rate limits of its own: put nginx or a CDN in front on the public internet.
+- A word found in half of the documents or more weighs almost nothing, as in FTS5: its score prints as `0.0000`.
+
+## Build
+
+Any C compiler that speaks C11 (gcc from MSYS2 on Windows, clang on Linux) and Python 3. The checks are in
+[trine/README.md](trine/README.md). On Linux, first name the compiler, with a setting that Trine 1.1.2 leaves out and
+older systems such as Ubuntu 22.04 need:
+
+```bash
+printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE "$@"\n' > trine-cc && chmod +x trine-cc && export CC="$PWD/trine-cc"
+```
+
+Then Trine, and CuttleSearch on it:
+
+```bash
+git clone --branch v1.1.2 https://github.com/mikedconcepcion/Trine
+git clone https://github.com/mikedconcepcion/CuttleSearch
+(cd Trine && ./build.sh)
+cd CuttleSearch/trine
+CS_DB=none TRINE_SRC=../../Trine sh host/build.sh                    # cuttlesearch-host-nodb: no database in it
+TRINE_SRC=../../Trine CDB_SRC=../../CuttleDB/trine sh host/build.sh  # cuttlesearch-host: reads CuttleDB snapshots
+```
+
+The second needs a checkout of [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) beside it. The whole build takes
+about a minute and a half.
+
+## What it's made of
+
+The engine is written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine), a sandboxed virtual
+machine that compiles it to machine code at start. The program around it (files, HTTP) is C, and the whole source is
+here.
+
+CuttleSearch doesn't need a database, and [CuttleDB](https://github.com/mikedconcepcion/CuttleDB) is the one it works
+with best. It can follow a CuttleDB table as it changes, or read a snapshot and filter by its columns, and CuttleDB's
+Python and JavaScript packages have a client for it (`CuttleSearchClient`).
+
+## Licence
+
+Apache-2.0 ([LICENSE](LICENSE)).

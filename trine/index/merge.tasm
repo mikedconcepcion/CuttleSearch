@@ -1,0 +1,517 @@
+; CuttleSearch step 2b, part 2: the merge. k partial indexes in; the index the builder would write from all their
+; rows out (see ../README.md).
+;
+; Standard input:  k partial indexes (0 <= k <= 64), each a u64 length (little-endian) and a brain.idx in
+;                  build.tasm's format, each built from one slice of the rows, the slices in rowid order.
+; Standard output: the brain.idx of all the rows: the rows joined in slice order; the terms merged by their bytes;
+;                  each term's postings joined in slice order, each slice's rows renumbered (row + the rows before it).
+; Grants: stdin, stdout. Built with merge_lib.tasm (records, order, input, output) and vec.tasm (put32, put64,
+; putbytes, v32get/set, v64get/set); build.sh.
+;
+; How: every partial index is read whole into memory: its rows into two vectors; each term into a 32-byte record
+; (TREC: 0 its first 8 bytes big-endian, 8 its bytes' place in a heap of 64 KB chunks (chunk << 16 | offset),
+; 16 its length, 20 its postings' count, 24 their start in POST); its postings into POST, one vector of u64,
+; each slice's from the start of a chunk and renumbered as they arrive: vmap.i64 (Trine 1.1), one a chunk, in
+; place, adds the rows of earlier slices to each.
+; Pass 1 merges the slices' term lists, comparing the k heads each time, and keeps for each output term a mask of
+; the slices that have it (MASKS). Pass 2 writes the header, the rows and the terms; pass 3 the postings, each
+; replaying the masks with one cursor a slice.
+;
+; Limits, each a trap and never a wrong file: 64 partial indexes (trap 9); rows strictly ascending across them
+; (trap 5); a malformed partial index: its magic, a term's first posting, the counts' sum, its length (trap 8);
+; input ending inside one (trap 2); Trine's 32 MB of memory (trap 12), about 3.5 million postings in all.
+;
+; Registers kept: r20 k  r21 rows  r22 tokens  r23 postings  r24 term records  r25 ROWID (u64)  r26 ROWLEN (u32)
+;   r27 TREC  r28 POST  r29 HEAP (chunk refs)  r30 heap chunk  r31 heap offset  r32 heap chunk index
+;   r33 SL: 64 bytes a slice: 0 first record  8 end  16 its rows before it << 32  24 cursor  32 head's first 8
+;   bytes  40 head's length  48 head's place   r34 MASKS  r35 output terms  r36 the last rowid
+;   r40-r42 input buffer, position, fill  r43-r44 output buffer, used  r54 0xFFFFFFFF  r55 255
+;   While reading only: r11-r13 vmap's count, operation (add) and operand  r14 this slice's first place in POST
+;   r15 POST's next free place (a chunk's start). The passes reuse r10-r15 as temporaries.
+; vec.tasm's routines use r0-r3, r16-r19, r56-r59.
+
+.mem 33554432
+.entry main
+
+main:   call mg_init
+mg_slice:
+        call getb                       ; a partial index's first byte, or the end of input
+        li   r16, 0
+        lt   r16, r0, r16
+        jnz  r16, mg_merge
+        li   r16, 64
+        ge   r16, r20, r16
+        jnz  r16, mg_many
+        mov  r18, r0                    ; its length, 8 bytes little-endian
+        li   r19, 8
+mg_len: li   r16, 64
+        ge   r16, r19, r16
+        jnz  r16, mg_len_done
+        call getb_req
+        shl  r0, r0, r19
+        or   r18, r18, r0
+        addi r19, r19, 8
+        jmp  mg_len
+mg_len_done:
+        mov  r45, r18
+        call get64
+        ldc  r16, 0x3158494E49415242    ; "BRAINIX1"
+        ne   r16, r0, r16
+        jnz  r16, mg_bad
+        call get32
+        mov  r46, r0                    ; rows
+        call get32
+        mov  r47, r0                    ; terms
+        call get64
+        mov  r48, r0                    ; tokens
+        call get64
+        mov  r49, r0                    ; postings
+        li   r16, 12                    ; its length: 32 + 12 a row + 8 a posting, and its terms (below)
+        mul  r50, r46, r16
+        li   r16, 3
+        shl  r17, r49, r16
+        add  r50, r50, r17
+        addi r50, r50, 32
+        li   r16, 6
+        shl  r38, r20, r16              ; its place in SL
+        stx.64 r33, r24, r38            ; 0 its first record
+        mov  r14, r15                   ; its postings start a chunk
+        li   r16, 32
+        shl  r17, r21, r16
+        addi r4, r38, 16
+        stx.64 r33, r17, r4             ; 16 its rows before it, << 32
+        li   r53, 0
+mg_row: ge   r16, r53, r46
+        jnz  r16, mg_terms
+        call get64
+        mov  r37, r0                    ; the rowid
+        add  r39, r21, r53              ; its row in the merged index
+        jz   r39, mg_row_first
+        le   r16, r37, r36
+        jnz  r16, mg_order
+mg_row_first:
+        mov  r36, r37
+        mov  r1, r25
+        mov  r2, r39
+        mov  r3, r37
+        call v64set
+        call get32                      ; its tokens
+        mov  r3, r0
+        mov  r1, r26
+        mov  r2, r39
+        call v32set
+        addi r53, r53, 1
+        jmp  mg_row
+
+mg_terms:
+        li   r53, 0
+        li   r51, 0                     ; the postings before this term
+mg_term:
+        ge   r16, r53, r47
+        jnz  r16, mg_posts
+        call get32
+        mov  r52, r0                    ; its length
+        add  r50, r50, r52
+        addi r50, r50, 16               ; and its u32 length, u64 first, u32 count
+        addi r37, r52, 7                ; its room in the heap: whole words, at least one
+        li   r16, -8
+        and  r37, r37, r16
+        jnz  r37, mg_t_some
+        li   r37, 8
+mg_t_some:
+        add  r16, r31, r37
+        li   r17, 65528
+        le   r16, r16, r17
+        jnz  r16, mg_t_room
+        li   r16, 65528                 ; a new heap chunk
+        alloc.arena r30, r16
+        addi r32, r32, 1
+        li   r16, 3
+        shl  r17, r32, r16
+        stx.64 r29, r30, r17
+        li   r31, 0
+mg_t_room:
+        li   r39, 0                     ; its bytes into the heap
+mg_tb:  ge   r16, r39, r52
+        jnz  r16, mg_tb_done
+        lt   r16, r41, r42
+        jnz  r16, mg_tb_have
+        call fill
+        jnz  r42, mg_tb_have
+        trap 2
+mg_tb_have:
+        ldx.8 r0, r40, r41
+        addi r41, r41, 1
+        add  r17, r31, r39
+        stx.8 r30, r0, r17
+        addi r39, r39, 1
+        jmp  mg_tb
+mg_tb_done:
+        li   r16, 10                    ; its record
+        shr  r17, r24, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r38, r27, r17
+        jnz  r38, mg_tr_have
+        li   r16, 32768
+        alloc.arena r38, r16
+        stx.64 r27, r38, r17
+mg_tr_have:
+        li   r16, 1023
+        and  r39, r24, r16
+        li   r16, 5
+        shl  r39, r39, r16
+        ldx.64 r1, r30, r31             ; its first 8 bytes, zero past the term
+        call bswap
+        stx.64 r38, r0, r39             ; 0
+        li   r16, 16
+        shl  r17, r32, r16
+        or   r17, r17, r31
+        addi r4, r39, 8
+        stx.64 r38, r17, r4             ; 8 its place
+        add  r31, r31, r37
+        call get64                      ; its first posting: the counts before it
+        ne   r16, r0, r51
+        jnz  r16, mg_bad
+        call get32                      ; its count
+        li   r16, 32
+        shl  r17, r0, r16
+        or   r17, r17, r52
+        addi r4, r39, 16
+        stx.64 r38, r17, r4             ; 16 its length, 20 its count
+        add  r17, r14, r51
+        addi r4, r39, 24
+        stx.64 r38, r17, r4             ; 24 its start in POST
+        add  r51, r51, r0
+        addi r24, r24, 1
+        addi r53, r53, 1
+        jmp  mg_term
+
+mg_posts:
+        ne   r16, r51, r49
+        jnz  r16, mg_bad                ; the counts add up to the postings
+        mov  r53, r14                   ; the next posting's place in POST
+        mov  r37, r49                   ; postings left
+mp_p:   jz   r37, mg_renum
+        li   r16, 12
+        shr  r17, r53, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r38, r28, r17            ; its chunk: 4,096 postings
+        jnz  r38, mp_have
+        li   r16, 32768
+        alloc.arena r38, r16
+        stx.64 r28, r38, r17
+mp_have:
+        li   r16, 4095
+        and  r39, r53, r16
+        li   r16, 4096
+        sub  r60, r16, r39              ; room in the chunk
+        li   r16, 3
+        shl  r39, r39, r16              ; the byte offset in it
+        sub  r61, r42, r41
+        shr  r61, r61, r16              ; whole postings in the input buffer
+        jz   r61, mp_one
+        mov  r62, r37                   ; this run: the least of the three
+        lt   r16, r60, r62
+        jz   r16, mp_m1
+        mov  r62, r60
+mp_m1:  lt   r16, r61, r62
+        jz   r16, mp_m2
+        mov  r62, r61
+mp_m2:  li   r16, 3
+        shl  r63, r62, r16              ; its bytes
+        copy r38, r40, r63              ; from the input buffer at r41 into the chunk at r39 (Trine 1.1)
+        add  r41, r41, r63
+        add  r53, r53, r62
+        sub  r37, r37, r62
+        jmp  mp_p
+mp_one: call get64                      ; one posting across a refill
+        stx.64 r38, r0, r39
+        addi r53, r53, 1
+        addi r37, r37, -1
+        jmp  mp_p
+mg_renum:                               ; each posting + the rows before this slice, << 32: one vmap a chunk
+        jz   r21, mg_slice_end          ; the first slice's rows do not move
+        li   r16, 32
+        shl  r13, r21, r16              ; the operand: the rows before it, << 32
+        li   r12, 0                     ; the operation: add
+        li   r39, 0                     ; each chunk from its start
+        mov  r53, r14
+        mov  r37, r49
+mr_c:   jz   r37, mg_slice_end
+        li   r16, 12
+        shr  r17, r53, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r38, r28, r17            ; the chunk
+        li   r11, 4096
+        lt   r16, r37, r11
+        jz   r16, mr_n
+        mov  r11, r37                   ; n = the least of 4,096 and what is left
+mr_n:   vmap.i64 r38, r38, r11          ; chunk[i] += the operand, its first n postings, in place
+        add  r53, r53, r11
+        sub  r37, r37, r11
+        jmp  mr_c
+mg_slice_end:
+        add  r16, r14, r49              ; POST's next free place: the next chunk's start
+        li   r17, 4095
+        add  r16, r16, r17
+        li   r17, -4096
+        and  r15, r16, r17
+        ne   r16, r50, r45
+        jnz  r16, mg_bad                ; its length agrees
+        li   r16, 6
+        shl  r38, r20, r16
+        addi r4, r38, 8
+        stx.64 r33, r24, r4             ; 8 its end
+        add  r21, r21, r46
+        add  r22, r22, r48
+        add  r23, r23, r49
+        addi r20, r20, 1
+        jmp  mg_slice
+
+mg_many:  trap 9                        ; more than 64 partial indexes
+mg_bad:   trap 8                        ; a malformed partial index
+mg_order: trap 5                        ; rows not ascending across the partial indexes
+
+; ---------------------------------------------------------------- pass 1: the terms merged, a mask each
+
+mg_merge:
+        call cursors
+        li   r38, 0
+        li   r53, 0
+mm_h:   ge   r16, r53, r20
+        jnz  r16, mm_term
+        mov  r1, r38
+        call head
+        addi r38, r38, 64
+        addi r53, r53, 1
+        jmp  mm_h
+mm_term:
+        li   r10, -1                    ; the least head so far (its place in SL): none
+        li   r11, 0                     ; the mask of the slices whose head equals it
+        li   r38, 0
+        li   r53, 0
+mm_s:   ge   r16, r53, r20
+        jnz  r16, mm_pick
+        addi r4, r38, 24
+        ldx.64 r12, r33, r4             ; the slice's cursor
+        addi r4, r38, 8
+        ldx.64 r13, r33, r4             ; its end
+        ge   r16, r12, r13
+        jnz  r16, mm_next
+        li   r16, 1
+        shl  r14, r16, r53              ; its bit
+        li   r16, 0
+        lt   r16, r10, r16
+        jz   r16, mm_cmp
+        mov  r10, r38
+        mov  r11, r14
+        jmp  mm_next
+mm_cmp: mov  r4, r38
+        mov  r5, r10
+        call tcmp
+        li   r16, 0
+        lt   r17, r0, r16
+        jnz  r17, mm_less
+        jnz  r0, mm_next
+        or   r11, r11, r14              ; equal: the same term
+        jmp  mm_next
+mm_less:
+        mov  r10, r38
+        mov  r11, r14
+mm_next:
+        addi r38, r38, 64
+        addi r53, r53, 1
+        jmp  mm_s
+mm_pick:
+        jz   r11, mw_head               ; every list is done
+        mov  r1, r34
+        mov  r2, r35
+        mov  r3, r11
+        call v64set
+        addi r35, r35, 1
+        mov  r12, r11                   ; each slice in the mask moves on
+        li   r38, 0
+mm_adv: jz   r12, mm_term
+        li   r16, 1
+        and  r16, r12, r16
+        jz   r16, mm_adv_next
+        addi r4, r38, 24
+        ldx.64 r13, r33, r4
+        addi r13, r13, 1
+        stx.64 r33, r13, r4
+        mov  r1, r38
+        call head
+mm_adv_next:
+        li   r16, 1
+        shr  r12, r12, r16
+        addi r38, r38, 64
+        jmp  mm_adv
+
+; ---------------------------------------------------------------- pass 2: the header, the rows, the terms
+
+mw_head:
+        ldc  r1, 0x3158494E49415242
+        call put64
+        mov  r1, r21
+        call put32
+        mov  r1, r35
+        call put32
+        mov  r1, r22
+        call put64
+        mov  r1, r23
+        call put64
+        li   r53, 0
+mw_row: ge   r16, r53, r21
+        jnz  r16, mw_terms
+        mov  r1, r25
+        mov  r2, r53
+        call v64get
+        mov  r1, r0
+        call put64
+        mov  r1, r26
+        mov  r2, r53
+        call v32get
+        mov  r1, r0
+        call put32
+        addi r53, r53, 1
+        jmp  mw_row
+mw_terms:
+        call cursors
+        li   r53, 0                     ; the output term
+        li   r51, 0                     ; the postings before it
+mw_t:   ge   r16, r53, r35
+        jnz  r16, mw_posts
+        mov  r1, r34
+        mov  r2, r53
+        call v64get
+        mov  r12, r0                    ; its mask
+        li   r13, 0                     ; its postings
+        li   r14, 0                     ; whether its bytes are out
+        li   r38, 0
+mw_s:   jz   r12, mw_t_end
+        li   r16, 1
+        and  r16, r12, r16
+        jz   r16, mw_s_next
+        addi r4, r38, 24
+        ldx.64 r2, r33, r4              ; the slice's cursor, moved on
+        addi r5, r2, 1
+        stx.64 r33, r5, r4
+        call rec
+        addi r4, r7, 20
+        ldx.32 r5, r6, r4
+        and  r5, r5, r54
+        add  r13, r13, r5
+        jnz  r14, mw_s_next
+        li   r14, 1                     ; the term's length and bytes, from the first slice that has it
+        addi r4, r7, 16
+        ldx.32 r10, r6, r4
+        addi r4, r7, 8
+        ldx.64 r11, r6, r4
+        mov  r1, r10
+        call put32
+        li   r16, 16
+        shr  r17, r11, r16
+        li   r16, 3
+        shl  r17, r17, r16
+        ldx.64 r1, r29, r17
+        li   r16, 65535
+        and  r2, r11, r16
+        mov  r3, r10
+        call putbytes
+mw_s_next:
+        li   r16, 1
+        shr  r12, r12, r16
+        addi r38, r38, 64
+        jmp  mw_s
+mw_t_end:
+        mov  r1, r51
+        call put64                      ; its first posting
+        mov  r1, r13
+        call put32                      ; its count
+        add  r51, r51, r13
+        addi r53, r53, 1
+        jmp  mw_t
+
+; ---------------------------------------------------------------- pass 3: the postings
+
+mw_posts:
+        call cursors
+        li   r53, 0
+mp_t:   ge   r16, r53, r35
+        jnz  r16, mg_done
+        mov  r1, r34
+        mov  r2, r53
+        call v64get
+        mov  r12, r0                    ; its mask
+        li   r14, 0                     ; slices visited
+        li   r15, 0                     ; the slice, in slice order
+        li   r39, 1                     ; the step to the next
+mp_s:   ge   r16, r14, r20
+        jnz  r16, mp_t_end
+        shr  r16, r12, r15
+        li   r17, 1
+        and  r16, r16, r17
+        jz   r16, mp_s_next
+        li   r16, 6
+        shl  r38, r15, r16
+        addi r4, r38, 24
+        ldx.64 r2, r33, r4              ; the slice's cursor, moved on
+        addi r5, r2, 1
+        stx.64 r33, r5, r4
+        call rec
+        addi r4, r7, 20
+        ldx.32 r10, r6, r4
+        and  r10, r10, r54              ; its postings
+        addi r4, r7, 24
+        ldx.64 r11, r6, r4              ; their start in POST
+        call copyp
+mp_s_next:
+        add  r15, r15, r39
+        addi r14, r14, 1
+        jmp  mp_s
+mp_t_end:
+        addi r53, r53, 1
+        jmp  mp_t
+mg_done:
+        call flush
+        halt
+
+copyp:                                  ; r10 postings from POST[r11] to the output
+        jz   r10, cp_done
+        li   r16, 12
+        shr  r4, r11, r16
+        li   r16, 3
+        shl  r4, r4, r16
+        ldx.64 r5, r28, r4              ; the chunk
+        li   r16, 4095
+        and  r6, r11, r16
+        li   r16, 4096
+        sub  r7, r16, r6                ; postings left in it
+        li   r16, 3
+        shl  r6, r6, r16                ; the byte offset
+        lt   r16, r10, r7
+        jz   r16, cp_m1
+        mov  r7, r10
+cp_m1:  li   r16, 65528
+        sub  r8, r16, r44
+        li   r16, 3
+        shr  r8, r8, r16                ; room in the output, in postings
+        jnz  r8, cp_room
+        call flush
+        li   r8, 8191
+cp_room:
+        lt   r16, r7, r8
+        jnz  r16, cp_m2
+        mov  r7, r8
+cp_m2:  add  r11, r11, r7
+        sub  r10, r10, r7
+        li   r16, 3
+        shl  r7, r7, r16                ; its bytes
+        copy r43, r5, r7                ; from the chunk at r6 to the output at r44 (Trine 1.1)
+        add  r44, r44, r7
+        jmp  copyp
+cp_done:
+        ret

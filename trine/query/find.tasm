@@ -1,0 +1,1360 @@
+; Copied 2026-12-11 from Trine's workhorse 6 (Trine/workhorse/brain/find.tasm), unchanged below this note: the
+; ranked match CuttleSearch's host runs. Its checks are host/*_check.py.
+; find: the fixed operation behind a ranked match.
+; FTS5's bm25(title 6, section 3, body 1, tags 2), exact in integers, over an index the host loaded.
+;
+; In:  r1 session  r2 query  r3 output  r4 K (rows wanted)  r5 serial (fresh per query: base + phrases + 1)
+; Out: r0 rows written to the output (best first, pairs of row index and Q44 score), r1 rows matched.
+; A query whose phrase count is below zero is all lists: see `bulk`.
+; Row marks: the output object ends with three words the host sets, at byte
+; 16000: the marks vector (an i64 per row, chunked as the others), this query's mark, and the mode. Mode 0: every
+; matched row counts. Mode 1: only rows whose mark is this query's. Mode 2: all but those. r1 counts what passed.
+; Mode 3: the rows of mode 1 as they are met, each with a score of zero, in no order: `cover`.
+; Under modes 1 and 3 a row that is not marked is passed over before its score is read or computed.
+;
+; Session object, i64 words: N, T, postings, lengths, W, stamp, score, qstamp, candidates, touched, heap rows,
+; heap scores. Every per-row array is a vector of chunk references, 4096 i64 per chunk (lengths: 8192 u32).
+; A posting is row << 32 | column << 24 | position, sorted within each term, so a binary search finds one.
+; Query, i64 words: nphrases, the byte offset of each phrase; a phrase is ntokens and the byte offset of each
+; token; a token is nranges and (first, count) per range of postings: a prefix matches several terms, and a
+; term has one range per segment (slice 4a). N and T count live rows; a deleted row's stamp is below zero.
+; Ntokens with a flag above bit 32 says the phrase is walked from another token than
+; its first: that token's offset stands first and, after the offsets, each token's place counted from it.
+;
+; Score (README "Scoring, exact in integers"): idf in Q32 from a fixed-point log2; per row and phrase
+; k = 6 (T + 3 D N) << 20 / 20 T, and the contribution floor(11 W idf 2^32 / 5 ((W << 20) + k)) in Q44, one
+; exact division done in two 16-bit steps (Phase 38: tf alone in Q20 kept a long row's tf to ~14 bits, and its
+; scores drifted 8e-5 from FTS5's). Rows ~30,000 times the average length take slice 1's coarser path.
+; W is clamped below 2^19 so 11 W idf stays in range: tf is within 4e-6 of k1 + 1 there.
+.mem 33554432
+.export harvest
+.export head
+.export dense
+.export mklist
+.export shead
+.export cover
+.export phrase1
+.data wt
+        .i64 6, 3, 1, 2
+
+        mov  r56, r2                    ; query
+        mov  r57, r3                    ; output
+        mov  r58, r4                    ; K
+        mov  r59, r5                    ; this query's serial
+        ld.64 r40, r1, 0                ; N rows
+        ld.64 r41, r1, 8                ; T tokens
+        ld.64 r42, r1, 16               ; postings
+        ld.64 r43, r1, 24               ; row lengths (u32)
+        ld.64 r44, r1, 32               ; W: the phrase's weighted matches per row
+        ld.64 r45, r1, 40               ; stamp: which phrase last touched a row
+        ld.64 r46, r1, 48               ; score per row
+        ld.64 r47, r1, 56               ; qstamp: which query last scored a row
+        ld.64 r48, r1, 64               ; candidates: rows matched by the query
+        ld.64 r49, r1, 72               ; touched: rows matched by the phrase
+        ld.64 r50, r1, 80               ; heap rows
+        ld.64 r51, r1, 88               ; heap scores
+        ldd  r52, wt
+        li   r29, 4
+        li   r30, 12
+        li   r31, 4095
+        li   r32, 3
+        li   r33, 13
+        li   r34, 8191
+        li   r35, 2
+        li   r36, 32
+        li   r37, 24
+        li   r38, 255
+        li   r39, 1
+        li   r9, 20
+        mul  r9, r9, r41                ; 20 T
+        ldc  r10, 4294967295
+        ldc  r11, 524287
+        li   r53, 0                     ; candidates so far
+        ld.64 r54, r56, 0               ; phrases
+        li   r55, 0                     ; phrase index
+        lt   r16, r54, r55
+        jnz  r16, bulk                  ; Every phrase is a list (the host wrote the count below zero)
+
+phr_loop:
+        ge   r16, r55, r54
+        jnz  r16, phr_done
+        shl  r17, r55, r32
+        addi r17, r17, 8
+        ldx.64 r60, r56, r17            ; the phrase's offset
+        ldx.64 r61, r56, r60            ; its tokens
+        add  r62, r59, r55
+        addi r62, r62, 1                ; its stamp
+        li   r63, 0                     ; rows it touched
+        addi r17, r60, 8
+        ldx.64 r20, r56, r17            ; token 0's offset
+        li   r16, 0
+        lt   r16, r61, r16
+        jnz  r16, lst_phr               ; The host wrote this phrase as a list (tokens below zero)
+        shr  r8, r61, r36               ; A flag above bit 32: the host wrote the tokens' places
+        jz   r8, phr_first
+        and  r61, r61, r10
+        shl  r8, r61, r32               ; the places stand that far after the tokens' offsets
+phr_first:
+        ldx.64 r21, r56, r20            ; token 0's ranges
+        li   r22, 0
+rng_loop:
+        ge   r16, r22, r21
+        jnz  r16, rng_done
+        shl  r17, r22, r29
+        add  r17, r17, r20
+        addi r17, r17, 8
+        ldx.64 r23, r56, r17            ; first posting
+        addi r17, r17, 8
+        ldx.64 r24, r56, r17
+        add  r24, r24, r23              ; one past the last
+post_loop:
+        ge   r16, r23, r24
+        jnz  r16, post_done
+        shr  r17, r23, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r42, r17
+        and  r17, r23, r31
+        shl  r17, r17, r32
+        ldx.64 r25, r18, r17            ; e = postings[i]
+        li   r16, 2
+        lt   r16, r61, r16
+        jnz  r16, accept                ; one token: every posting is a match
+        li   r26, 1
+tok_loop:
+        ge   r16, r26, r61
+        jnz  r16, accept
+        shl  r17, r26, r32
+        add  r17, r17, r60
+        addi r17, r17, 8
+        ldx.64 r1, r56, r17             ; token j's offset
+        add  r2, r25, r26               ; same row and column, position + j
+        jz   r8, tok_at
+        add  r17, r17, r8
+        ldx.64 r2, r56, r17             ; Its place counted from the walked token
+        add  r2, r25, r2
+        xor  r3, r2, r25
+        shr  r3, r3, r37
+        jnz  r3, post_next              ; that place is outside the cell
+tok_at:
+        call exists
+        jz   r0, post_next
+        addi r26, r26, 1
+        jmp  tok_loop
+accept:
+        shr  r27, r25, r36              ; row
+        shr  r17, r25, r37
+        and  r17, r17, r38
+        shl  r17, r17, r32
+        ldx.64 r28, r52, r17            ; the column's weight
+        shr  r17, r27, r30
+        shl  r17, r17, r32              ; the row's chunk, as a byte offset into each vector
+        and  r19, r27, r31
+        shl  r19, r19, r32              ; the row's place in its chunk
+        ldx.64 r18, r45, r17
+        ldx.64 r16, r18, r19
+        li   r0, 0
+        lt   r0, r16, r0
+        jnz  r0, post_next              ; a deleted row: the host set its stamp below zero (slice 4a)
+        eq   r16, r16, r62
+        jnz  r16, have
+        stx.64 r18, r62, r19            ; first touch by this phrase
+        ldx.64 r18, r44, r17
+        li   r16, 0
+        stx.64 r18, r16, r19            ; W = 0
+        shr  r1, r63, r30
+        shl  r1, r1, r32
+        ldx.64 r2, r49, r1
+        and  r1, r63, r31
+        shl  r1, r1, r32
+        stx.64 r2, r27, r1              ; touched[n] = row
+        addi r63, r63, 1
+have:
+        ldx.64 r18, r44, r17
+        ldx.64 r16, r18, r19
+        add  r16, r16, r28
+        stx.64 r18, r16, r19            ; W += weight
+post_next:
+        addi r23, r23, 1
+        jmp  post_loop
+post_done:
+        addi r22, r22, 1
+        jmp  rng_loop
+rng_done:
+        mov  r1, r40
+        mov  r2, r63
+        call idf
+        mov  r12, r0
+        ldc  r19, 16000                 ; The marks, for the test before a row's score
+        ldx.64 r20, r57, r19            ; marks vector
+        addi r19, r19, 8
+        ldx.64 r26, r57, r19            ; this query's mark
+        addi r19, r19, 8
+        ldx.64 r28, r57, r19
+        and  r28, r28, r39              ; modes 1 and 3 keep only the marked rows
+        li   r22, 0
+ctb_loop:
+        ge   r16, r22, r63
+        jnz  r16, ctb_done
+        shr  r17, r22, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r49, r17
+        and  r17, r22, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        shr  r17, r27, r30
+        shl  r17, r17, r32
+        and  r19, r27, r31
+        shl  r19, r19, r32
+        jz   r28, ctb_all
+        ldx.64 r18, r20, r17
+        ldx.64 r18, r18, r19            ; the row's mark
+        ne   r16, r18, r26
+        jnz  r16, ctb_nx                ; not marked: no score
+ctb_all:
+        ldx.64 r18, r44, r17
+        ldx.64 r24, r18, r19            ; W
+        lt   r16, r11, r24
+        jz   r16, nocl
+        mov  r24, r11
+nocl:
+        shr  r1, r27, r33
+        shl  r1, r1, r32
+        ldx.64 r2, r43, r1
+        and  r1, r27, r34
+        shl  r1, r1, r35
+        ldx.32 r25, r2, r1
+        and  r25, r25, r10              ; D, the row's tokens
+        mul  r1, r25, r40
+        li   r2, 3
+        mul  r1, r1, r2
+        add  r1, r1, r41
+        li   r2, 6
+        mul  r1, r1, r2
+        li   r2, 20
+        shl  r1, r1, r2
+        div  r1, r1, r9                 ; k in Q20
+        li   r2, 20
+        shl  r4, r24, r2
+        add  r4, r4, r1
+        li   r2, 5
+        mul  r4, r4, r2                 ; B = 5 ((W << 20) + k)
+        li   r2, 11
+        mul  r3, r24, r2
+        ldc  r2, 140737488355328        ; 2^47: below it, r << 16 cannot overflow
+        lt   r0, r4, r2
+        jz   r0, ctb_coarse
+        mul  r3, r3, r12                ; A = 11 W idf, Q32
+        div  r5, r3, r4
+        mod  r6, r3, r4
+        li   r2, 16
+        shl  r5, r5, r2
+        shl  r6, r6, r2
+        div  r7, r6, r4
+        mod  r6, r6, r4
+        add  r5, r5, r7
+        shl  r5, r5, r2
+        shl  r6, r6, r2
+        div  r7, r6, r4
+        add  r3, r5, r7                 ; the contribution, Q44: floor(A 2^32 / B), exact (Phase 38)
+        jmp  ctb_have
+ctb_coarse:                             ; a row ~30,000 times the average length: tf in Q20, as slice 1
+        li   r2, 40
+        shl  r3, r3, r2
+        div  r3, r3, r4
+        mul  r3, r3, r12
+        li   r2, 8
+        shr  r3, r3, r2
+ctb_have:
+        ldx.64 r18, r47, r17
+        ldx.64 r16, r18, r19
+        eq   r16, r16, r59
+        jnz  r16, qhave
+        stx.64 r18, r59, r19            ; first score this query
+        ldx.64 r18, r46, r17
+        li   r16, 0
+        stx.64 r18, r16, r19
+        shr  r1, r53, r30
+        shl  r1, r1, r32
+        ldx.64 r2, r48, r1
+        and  r1, r53, r31
+        shl  r1, r1, r32
+        stx.64 r2, r27, r1              ; candidates[n] = row
+        addi r53, r53, 1
+qhave:
+        ldx.64 r18, r46, r17
+        ldx.64 r16, r18, r19
+        add  r16, r16, r3
+        stx.64 r18, r16, r19
+ctb_nx:
+        addi r22, r22, 1
+        jmp  ctb_loop
+; ---- A phrase of one word whose list the host holds. The token's words are the list's
+; first word in the store, its entries, and the store (a vector of chunks, 4096 i64 each). An entry is a row and
+; the word's exact part of that row's score, as harvest took them from this program's own run of the word.
+lst_phr:
+        ldx.64 r23, r56, r20            ; the list's first word
+        addi r17, r20, 8
+        ldx.64 r24, r56, r17
+        shl  r24, r24, r39
+        add  r24, r24, r23              ; one past its last
+        addi r17, r20, 16
+        ldx.64 r21, r56, r17            ; the store
+        ldc  r19, 16000                 ; The marks, for the test before a row's score
+        ldx.64 r22, r57, r19            ; marks vector
+        addi r19, r19, 8
+        ldx.64 r26, r57, r19            ; this query's mark
+        addi r19, r19, 8
+        ldx.64 r28, r57, r19
+        and  r28, r28, r39              ; modes 1 and 3 keep only the marked rows
+lst_loop:
+        ge   r16, r23, r24
+        jnz  r16, ctb_done
+        shr  r17, r23, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r21, r17
+        and  r17, r23, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        addi r17, r17, 8
+        ldx.64 r3, r18, r17             ; its part of the score, Q44
+        addi r23, r23, 2
+        shr  r17, r27, r30
+        shl  r17, r17, r32
+        and  r19, r27, r31
+        shl  r19, r19, r32
+        jz   r28, lst_all
+        ldx.64 r18, r22, r17
+        ldx.64 r18, r18, r19            ; the row's mark
+        ne   r16, r18, r26
+        jnz  r16, lst_nx                ; not marked: no score
+lst_all:
+        ldx.64 r18, r47, r17
+        ldx.64 r16, r18, r19
+        eq   r16, r16, r59
+        jnz  r16, lst_have
+        stx.64 r18, r59, r19            ; first score this query
+        ldx.64 r18, r46, r17
+        li   r16, 0
+        stx.64 r18, r16, r19
+        shr  r1, r53, r30
+        shl  r1, r1, r32
+        ldx.64 r2, r48, r1
+        and  r1, r53, r31
+        shl  r1, r1, r32
+        stx.64 r2, r27, r1              ; candidates[n] = row
+        addi r53, r53, 1
+lst_have:
+        ldx.64 r18, r46, r17
+        ldx.64 r16, r18, r19
+        add  r16, r16, r3
+        stx.64 r18, r16, r19
+lst_nx:
+        jmp  lst_loop
+ctb_done:
+        addi r55, r55, 1
+        jmp  phr_loop
+
+; ---- the best K: a heap whose root is the worst kept (lower score, or equal score and later row)
+phr_done:
+        ldc  r19, 16000                 ; the registers of the phrase loops are free from here
+        ldx.64 r40, r57, r19            ; marks vector
+        addi r19, r19, 8
+        ldx.64 r41, r57, r19            ; this query's mark
+        addi r19, r19, 8
+        ldx.64 r42, r57, r19            ; mode
+        li   r16, 3
+        eq   r16, r42, r16
+        jnz  r16, cover                 ; Mode 3 has no heap
+        li   r43, 0                     ; rows that passed
+        li   r44, 1
+        li   r22, 0
+        li   r23, 0                     ; heap size
+top_loop:
+        ge   r16, r22, r53
+        jnz  r16, top_done
+        shr  r17, r22, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r48, r17
+        and  r17, r22, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        jz   r42, top_ok
+        shr  r17, r27, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r40, r17
+        and  r17, r27, r31
+        shl  r17, r17, r32
+        ldx.64 r18, r18, r17            ; the row's mark
+        eq   r16, r18, r41              ; marked for this query
+        eq   r17, r42, r44              ; mode 1 wants the marked
+        ne   r16, r16, r17
+        jnz  r16, top_next
+        addi r43, r43, 1
+top_ok:
+        shr  r17, r27, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r46, r17
+        and  r19, r27, r31
+        shl  r19, r19, r32
+        ldx.64 r24, r18, r19            ; its score
+        lt   r16, r23, r58
+        jz   r16, top_full
+        shl  r17, r23, r32
+        stx.64 r50, r27, r17
+        stx.64 r51, r24, r17
+        mov  r8, r23
+        call sup
+        addi r23, r23, 1
+        jmp  top_next
+top_full:
+        jz   r58, top_next
+        ld.64 r17, r51, 0
+        lt   r16, r17, r24
+        jnz  r16, top_rep
+        ne   r16, r17, r24
+        jnz  r16, top_next
+        ld.64 r17, r50, 0
+        gt   r16, r17, r27
+        jz   r16, top_next
+top_rep:
+        st.64 r50, r27, 0
+        st.64 r51, r24, 0
+        li   r8, 0
+        mov  r9, r23
+        call sdown
+top_next:
+        addi r22, r22, 1
+        jmp  top_loop
+; ---- A query whose every phrase is a list, with no row marks. The query's words are -P,
+; the store, a window of 4096 scores (zero between queries), a place for 4096 4-byte indices, then each list's
+; first word and the word after its last. The rows are taken a window of 4096 at a time: each list adds its
+; numbers for the window's rows into the window, one selection counts the rows that matched, one more finds
+; those that can enter the best K, and the window is zeroed. No per-row array of the session is touched.
+; (Rows by windows: the technique of Lucene's BooleanScorer; the code is this project's own.)
+bulk:
+        sub  r54, r55, r54              ; P
+        ld.64 r47, r56, 8               ; the store
+        ld.64 r46, r56, 16              ; the window
+        mov  r48, r46
+        li   r49, 0                     ; (r48, r49): the window as a span
+        ld.64 r44, r56, 24
+        li   r45, 0                     ; (r44, r45): the indices
+        ldc  r28, 4096
+        ldc  r15, 9223372036854775807
+        li   r42, 0                     ; no marks: out_done reports r53
+        ld.64 r16, r56, 32
+        ge   r41, r16, r49              ; 1 when the first list is not a dense form: rows are listed
+        ldc  r43, 1024                  ; the most rows a window lists (swept)
+        li   r53, 0                     ; rows matched
+        li   r23, 0                     ; heap size
+        li   r26, 0                     ; the window's first row
+        mov  r12, r28
+        li   r13, 5
+        li   r14, 0
+        vmap.i64 r48, r48, r12          ; zero, whatever a stopped query left
+bk_win:
+        ge   r16, r26, r40
+        jnz  r16, top_done
+        add  r21, r26, r28              ; one past the window's last row
+        li   r22, 0
+        li   r25, 0                     ; numbers added in this window
+        li   r55, 0                     ; Rows listed in this window
+bk_list:
+        ge   r16, r22, r54
+        jnz  r16, bk_count
+        shl  r19, r22, r29
+        addi r19, r19, 32
+        ldx.64 r20, r56, r19            ; the list's place
+        addi r17, r19, 8
+        ldx.64 r24, r56, r17            ; its end
+        lt   r16, r20, r49
+        jz   r16, bk_ent
+        sub  r17, r49, r20              ; A dense form, named by 1 + its first chunk, below zero
+        addi r17, r17, -1
+        shr  r16, r26, r30
+        add  r17, r17, r16              ; this window's chunk
+        shl  r17, r17, r32
+        ldx.64 r10, r47, r17
+        li   r11, 0
+        mov  r12, r28
+        li   r13, 0
+        jnz  r22, bk_zip
+        li   r14, 0
+        vmap.i64 r48, r10, r12          ; The first list: the window starts as its numbers (each + 0)
+        jmp  bk_dn
+bk_zip: vzip.i64 r48, r10, r12          ; the window += the word's numbers for these rows
+bk_dn:  addi r25, r25, 1
+        addi r22, r22, 1
+        jmp  bk_list
+bk_ent:                                 ; A list's entries of this window added, a chunk at a time
+        mov  r7, r20                    ; where the list stood
+bk_seg:
+        ge   r16, r20, r24
+        jnz  r16, bk_ent_done
+        shr  r17, r20, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r47, r17            ; the store's chunk
+        and  r17, r20, r31
+        sub  r8, r20, r17               ; the chunk's first word
+        shl  r17, r17, r32              ; the entry, in bytes within the chunk
+        sub  r4, r24, r8
+        lt   r16, r4, r28
+        jnz  r16, bk_segn
+        mov  r4, r28
+bk_segn:
+        shl  r4, r4, r32                ; where the list or the chunk ends, in bytes
+        jnz  r41, bk_in_t
+bk_in:
+        ldx.64 r1, r18, r17             ; row
+        ge   r16, r1, r21
+        jnz  r16, bk_past
+        addi r5, r17, 8
+        ldx.64 r3, r18, r5              ; the word's part of its score
+        sub  r1, r1, r26
+        shl  r1, r1, r32
+        ldx.64 r2, r46, r1
+        add  r2, r2, r3
+        stx.64 r46, r2, r1
+        addi r17, r17, 16
+        lt   r16, r17, r4
+        jnz  r16, bk_in
+        jmp  bk_segd
+bk_in_t:                                ; The same, and a row's first number in this window lists the row
+        ldx.64 r1, r18, r17
+        ge   r16, r1, r21
+        jnz  r16, bk_past
+        addi r5, r17, 8
+        ldx.64 r3, r18, r5
+        sub  r1, r1, r26                ; the row's place in the window
+        shl  r6, r1, r32
+        ldx.64 r2, r46, r6
+        jnz  r2, bk_seen
+        ge   r16, r55, r43
+        jnz  r16, bk_over               ; more rows than a window lists: counted on, the spans will read it
+        shl  r16, r55, r35
+        stx.32 r44, r1, r16
+bk_over:
+        addi r55, r55, 1
+bk_seen:
+        add  r2, r2, r3
+        stx.64 r46, r2, r6
+        addi r17, r17, 16
+        lt   r16, r17, r4
+        jnz  r16, bk_in_t
+bk_segd:                                ; the chunk or the list is at its end
+        shr  r17, r17, r32
+        add  r20, r8, r17
+        jmp  bk_seg
+bk_past:                                ; the next entry is past this window
+        shr  r17, r17, r32
+        add  r20, r8, r17
+bk_ent_done:
+        sub  r16, r20, r7
+        add  r25, r25, r16              ; numbers added in this window (two an entry)
+        stx.64 r56, r20, r19
+        addi r22, r22, 1
+        jmp  bk_list
+bk_count:
+        jz   r25, bk_next
+        jz   r41, bk_span
+        ge   r16, r55, r43
+        jnz  r16, bk_span               ; Over the list's room: the span way
+        add  r53, r53, r55              ; the listed rows are the rows matched and the candidates
+        li   r25, 0                     ; and bk_clear clears them alone
+        jz   r58, bk_clear              ; K 0: the count is all
+        li   r36, 0                     ; The worst score kept by a full heap; 0 while it has room
+        lt   r16, r23, r58
+        jnz  r16, bk_t0
+        ld.64 r36, r51, 0
+bk_t0:  li   r22, 0
+bk_t:   ge   r16, r22, r55
+        jnz  r16, bk_next
+        shl  r17, r22, r35
+        ldx.32 r27, r44, r17
+        shl  r17, r27, r32
+        ldx.64 r24, r46, r17            ; its score
+        stx.64 r46, r49, r17            ; track-keep: and the window's number back to zero
+        addi r22, r22, 1
+        lt   r16, r24, r36
+        jnz  r16, bk_t                  ; below the worst kept: no further
+        add  r27, r27, r26              ; its row
+        lt   r16, r23, r58
+        jz   r16, bk_tfull
+        shl  r17, r23, r32
+        stx.64 r50, r27, r17
+        stx.64 r51, r24, r17
+        mov  r8, r23
+        call sup
+        addi r23, r23, 1
+        lt   r16, r23, r58
+        jnz  r16, bk_t                  ; still room
+        ld.64 r36, r51, 0
+        jmp  bk_t
+bk_tfull:
+        ld.64 r17, r51, 0
+        lt   r16, r17, r24
+        jnz  r16, bk_trep
+        ld.64 r17, r50, 0               ; an equal score (a lower one went no further): the earlier row is kept
+        gt   r16, r17, r27
+        jz   r16, bk_t
+bk_trep:
+        st.64 r50, r27, 0
+        st.64 r51, r24, 0
+        li   r8, 0
+        mov  r9, r23
+        call sdown
+        ld.64 r36, r51, 0
+        jmp  bk_t
+bk_span:
+        mov  r12, r28
+        li   r13, 1
+        mov  r14, r15
+        lt   r16, r23, r58
+        jnz  r16, bk_sw                 ; the heap has room: each row that matched is a candidate
+        vsel.i64 r49, r48, r12          ; A full heap, or K 0: the rows above zero counted, none written
+        add  r53, r53, r12              ; count-form: the rows matched
+        jz   r58, bk_clear              ; K 0: the count is all
+        jmp  bk_thr
+bk_sw:  vsel.i64 r44, r48, r12          ; the rows that matched: every window entry above zero
+        add  r53, r53, r12
+        mov  r55, r12
+        jmp  bk_cand
+bk_thr:
+        mov  r12, r28
+        ld.64 r13, r51, 0
+        addi r13, r13, 1                ; only a score above the worst kept can enter: an equal one has a later row
+        mov  r14, r15
+        vsel.i64 r44, r48, r12
+        mov  r55, r12
+bk_cand:
+        li   r22, 0
+bk_c:
+        ge   r16, r22, r55
+        jnz  r16, bk_clear
+        shl  r17, r22, r35
+        ldx.32 r27, r44, r17
+        shl  r17, r27, r32
+        ldx.64 r24, r46, r17            ; its score
+        add  r27, r27, r26              ; its row
+        lt   r16, r23, r58
+        jz   r16, bk_full
+        shl  r17, r23, r32
+        stx.64 r50, r27, r17
+        stx.64 r51, r24, r17
+        mov  r8, r23
+        call sup
+        addi r23, r23, 1
+        jmp  bk_cn
+bk_full:
+        ld.64 r17, r51, 0
+        lt   r16, r17, r24
+        jnz  r16, bk_rep
+        ne   r16, r17, r24
+        jnz  r16, bk_cn
+        ld.64 r17, r50, 0
+        gt   r16, r17, r27
+        jz   r16, bk_cn
+bk_rep:
+        st.64 r50, r27, 0
+        st.64 r51, r24, 0
+        li   r8, 0
+        mov  r9, r23
+        call sdown
+bk_cn:
+        addi r22, r22, 1
+        jmp  bk_c
+bk_clear:
+        jz   r41, bk_next               ; A first list that is a dense form sets the next window whole
+        jnz  r25, bk_vclear
+        li   r22, 0
+bk_tc:  ge   r16, r22, r55              ; The listed rows back to zero
+        jnz  r16, bk_next
+        shl  r17, r22, r35
+        ldx.32 r27, r44, r17
+        shl  r17, r27, r32
+        stx.64 r46, r49, r17            ; track-keep
+        addi r22, r22, 1
+        jmp  bk_tc
+bk_vclear:
+        mov  r12, r28
+        li   r13, 5
+        li   r14, 0
+        vmap.i64 r48, r48, r12          ; the window back to zero (each AND 0)
+bk_next:
+        add  r26, r26, r28
+        jmp  bk_win
+top_done:
+        mov  r20, r23
+out_loop:
+        jz   r23, out_done
+        addi r23, r23, -1
+        ld.64 r17, r50, 0
+        ld.64 r18, r51, 0
+        shl  r19, r23, r29
+        stx.64 r57, r17, r19
+        addi r19, r19, 8
+        stx.64 r57, r18, r19            ; output[n-1] = the worst left
+        li   r1, 0
+        mov  r2, r23
+        call hswap
+        li   r8, 0
+        mov  r9, r23
+        call sdown
+        jmp  out_loop
+out_done:
+        mov  r0, r20
+        mov  r1, r53
+        jz   r42, out_ret
+        mov  r1, r43
+out_ret:
+        halt
+
+; ---- exists(r1 token offset, r2 posting) -> r0: binary search each of the token's ranges
+exists:
+        ldx.64 r3, r56, r1
+        li   r4, 0
+ex_rng:
+        ge   r0, r4, r3
+        jnz  r0, ex_no
+        shl  r5, r4, r29
+        add  r5, r5, r1
+        addi r5, r5, 8
+        ldx.64 r6, r56, r5              ; lo
+        addi r5, r5, 8
+        ldx.64 r7, r56, r5
+        add  r7, r7, r6                 ; hi
+        mov  r13, r7
+ex_bs:
+        ge   r0, r6, r7
+        jnz  r0, ex_chk
+        add  r14, r6, r7
+        shr  r14, r14, r39
+        shr  r5, r14, r30
+        shl  r5, r5, r32
+        ldx.64 r15, r42, r5
+        and  r5, r14, r31
+        shl  r5, r5, r32
+        ldx.64 r15, r15, r5
+        lt   r0, r15, r2
+        jz   r0, ex_hi
+        addi r6, r14, 1
+        jmp  ex_bs
+ex_hi:
+        mov  r7, r14
+        jmp  ex_bs
+ex_chk:
+        ge   r0, r6, r13
+        jnz  r0, ex_next
+        shr  r5, r6, r30
+        shl  r5, r5, r32
+        ldx.64 r15, r42, r5
+        and  r5, r6, r31
+        shl  r5, r5, r32
+        ldx.64 r15, r15, r5
+        eq   r0, r15, r2
+        jnz  r0, ex_yes
+ex_next:
+        addi r4, r4, 1
+        jmp  ex_rng
+ex_no:
+        li   r0, 0
+        ret
+ex_yes:
+        li   r0, 1
+        ret
+
+; ---- idf(r1 N, r2 n) -> r0, Q32: ln((2N - 2n + 1) / (2n + 1)), or 1e-6 when that is not positive
+idf:
+        sub  r3, r1, r2
+        shl  r3, r3, r39
+        addi r3, r3, 1
+        shl  r14, r2, r39
+        addi r14, r14, 1
+        le   r0, r3, r14
+        jnz  r0, idf_clamp
+        mov  r1, r3
+        call log2q
+        mov  r13, r0
+        mov  r1, r14
+        call log2q
+        sub  r13, r13, r0
+        ldc  r1, 11629080               ; ln 2 in Q24
+        mul  r13, r13, r1
+        li   r1, 24
+        shr  r0, r13, r1
+        ret
+idf_clamp:
+        li   r0, 4295                   ; 1e-6 in Q32
+        ret
+
+; ---- log2q(r1 x >= 1) -> r0, Q32: the exponent, then 30 fraction bits by repeated squaring
+log2q:
+        li   r2, 0
+        mov  r3, r1
+lg_e:
+        shr  r3, r3, r39
+        jz   r3, lg_e_done
+        addi r2, r2, 1
+        jmp  lg_e
+lg_e_done:
+        li   r3, 30
+        le   r4, r2, r3
+        jz   r4, lg_big
+        sub  r4, r3, r2
+        shl  r5, r1, r4
+        jmp  lg_frac
+lg_big:
+        sub  r4, r2, r3
+        shr  r5, r1, r4
+lg_frac:
+        li   r6, 0
+        li   r7, 30
+        ldc  r3, 2147483648
+lg_loop:
+        jz   r7, lg_done
+        mul  r5, r5, r5
+        li   r4, 30
+        shr  r5, r5, r4
+        shl  r6, r6, r39
+        lt   r0, r5, r3
+        jnz  r0, lg_nob
+        shr  r5, r5, r39
+        addi r6, r6, 1
+lg_nob:
+        addi r7, r7, -1
+        jmp  lg_loop
+lg_done:
+        shl  r0, r2, r36
+        shl  r6, r6, r35
+        add  r0, r0, r6
+        ret
+
+; ---- the heap: worse(r1, r2), hswap(r1, r2), sup(r8), sdown(r8 from, r9 size)
+worse:
+        shl  r3, r1, r32
+        shl  r4, r2, r32
+        ldx.64 r5, r51, r3
+        ldx.64 r6, r51, r4
+        lt   r0, r5, r6
+        jnz  r0, w_ret
+        ne   r0, r5, r6
+        jnz  r0, w_no
+        ldx.64 r5, r50, r3
+        ldx.64 r6, r50, r4
+        gt   r0, r5, r6
+        ret
+w_no:
+        li   r0, 0
+w_ret:
+        ret
+hswap:
+        shl  r3, r1, r32
+        shl  r4, r2, r32
+        ldx.64 r5, r50, r3
+        ldx.64 r6, r50, r4
+        stx.64 r50, r6, r3
+        stx.64 r50, r5, r4
+        ldx.64 r5, r51, r3
+        ldx.64 r6, r51, r4
+        stx.64 r51, r6, r3
+        stx.64 r51, r5, r4
+        ret
+sup:
+        jz   r8, su_done
+        addi r10, r8, -1
+        shr  r10, r10, r39
+        mov  r1, r8
+        mov  r2, r10
+        call worse
+        jz   r0, su_done
+        mov  r1, r8
+        mov  r2, r10
+        call hswap
+        mov  r8, r10
+        jmp  sup
+su_done:
+        ret
+sdown:                                  ; The row at r8 sinks; r9 the heap's size
+        shl  r3, r8, r32
+        ldx.64 r1, r50, r3              ; the sinking row
+        ldx.64 r2, r51, r3              ; and its score, held until it stops
+sd_lp:
+        shl  r11, r8, r39
+        addi r11, r11, 1                ; the left child
+        ge   r0, r11, r9
+        jnz  r0, sd_put
+        shl  r4, r11, r32
+        ldx.64 r5, r51, r4              ; its score
+        addi r12, r11, 1                ; the right child
+        ge   r0, r12, r9
+        jnz  r0, sd_cmp
+        addi r10, r4, 8
+        ldx.64 r6, r51, r10             ; its score
+        lt   r0, r5, r6
+        jnz  r0, sd_cmp                 ; the left is the worse
+        ne   r0, r5, r6
+        jnz  r0, sd_rt                  ; the right is
+        ldx.64 r0, r50, r4              ; equal scores: the greater row is the worse (as `worse`)
+        ldx.64 r3, r50, r10
+        gt   r0, r0, r3
+        jnz  r0, sd_cmp
+sd_rt:
+        mov  r11, r12
+        mov  r4, r10
+        mov  r5, r6
+sd_cmp:                                 ; the worse child is r11, at r4, its score r5
+        lt   r0, r5, r2
+        jnz  r0, sd_mv                  ; worse than the sinking row: it goes one level up
+        ne   r0, r5, r2
+        jnz  r0, sd_put
+        ldx.64 r0, r50, r4
+        gt   r0, r0, r1
+        jz   r0, sd_put
+sd_mv:
+        ldx.64 r6, r50, r4
+        shl  r3, r8, r32
+        stx.64 r50, r6, r3
+        stx.64 r51, r5, r3
+        mov  r8, r11
+        jmp  sd_lp
+sd_put:
+        shl  r3, r8, r32
+        stx.64 r50, r1, r3
+        stx.64 r51, r2, r3
+        ret
+
+; ---- Harvest(r1 session, r2 rows, r3 the block's first word in the store, r4 the store, r5 the output,
+; r6 the rows the query wrote to it). Called by the host straight after a query of ONE phrase with no marks: that
+; query's candidates are the phrase's rows in rising order and each row's score is the phrase's part of it. They
+; are copied out as the phrase's list. Before the list goes the head, the query's own
+; output (its best rows, best first, with their scores).
+harvest:
+        ld.64 r46, r1, 48               ; score per row
+        ld.64 r48, r1, 64               ; candidates
+        li   r29, 4
+        li   r30, 12
+        li   r31, 4095
+        li   r32, 3
+        li   r22, 0
+hh_loop:
+        ge   r16, r22, r6
+        jnz  r16, hh_done
+        shl  r19, r22, r29
+        ldx.64 r27, r5, r19             ; row
+        addi r19, r19, 8
+        ldx.64 r24, r5, r19             ; its score
+        shr  r17, r3, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r4, r17
+        and  r17, r3, r31
+        shl  r17, r17, r32
+        stx.64 r18, r27, r17
+        addi r17, r17, 8
+        stx.64 r18, r24, r17
+        addi r3, r3, 2
+        addi r22, r22, 1
+        jmp  hh_loop
+hh_done:
+        li   r22, 0
+        li   r0, 0                      ; The numbers not above zero (the host keeps no such list)
+        li   r20, 1
+hv_loop:
+        ge   r16, r22, r2
+        jnz  r16, hv_done
+        shr  r17, r22, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r48, r17
+        and  r17, r22, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        shr  r17, r27, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r46, r17
+        and  r19, r27, r31
+        shl  r19, r19, r32
+        ldx.64 r24, r18, r19            ; its score
+        lt   r16, r24, r20
+        add  r0, r0, r16
+        shr  r17, r3, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r4, r17
+        and  r17, r3, r31
+        shl  r17, r17, r32
+        stx.64 r18, r27, r17
+        addi r17, r17, 8
+        stx.64 r18, r24, r17
+        addi r3, r3, 2
+        addi r22, r22, 1
+        jmp  hv_loop
+hv_done:
+        halt
+
+; ---- Head(r1 the store, r2 a head's first word, r3 the output, r4 K) -> r0 K. The best K rows of a
+; one-word query, copied from the word's head. The host asks only when the head holds K or the whole list.
+head:
+        li   r29, 4
+        li   r30, 12
+        li   r31, 4095
+        li   r32, 3
+        li   r22, 0
+hd_loop:
+        ge   r16, r22, r4
+        jnz  r16, hd_done
+        shr  r17, r2, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r1, r17
+        and  r17, r2, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        addi r17, r17, 8
+        ldx.64 r24, r18, r17            ; its score
+        shl  r19, r22, r29
+        stx.64 r3, r27, r19
+        addi r19, r19, 8
+        stx.64 r3, r24, r19
+        addi r2, r2, 2
+        addi r22, r22, 1
+        jmp  hd_loop
+hd_done:
+        mov  r0, r4
+        halt
+
+; ---- Dense(r1 the store, r2 a list's first word, r3 the word after its last, r4 the dense
+; form's first chunk in the store, r5 its chunks). The chunks are zeroed, then each entry's number is written at
+; its row: chunk r4 + row / 4096, place row mod 4096.
+dense:
+        li   r29, 4
+        li   r30, 12
+        li   r31, 4095
+        li   r32, 3
+        ldc  r28, 4096
+        li   r22, 0
+dn_zero:
+        ge   r16, r22, r5
+        jnz  r16, dn_fill
+        add  r17, r4, r22
+        shl  r17, r17, r32
+        ldx.64 r10, r1, r17
+        li   r11, 0
+        mov  r12, r28
+        li   r13, 5
+        li   r14, 0
+        vmap.i64 r10, r10, r12
+        addi r22, r22, 1
+        jmp  dn_zero
+dn_fill:
+        ge   r16, r2, r3
+        jnz  r16, dn_done
+        shr  r17, r2, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r1, r17
+        and  r17, r2, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        addi r17, r17, 8
+        ldx.64 r24, r18, r17            ; its number
+        shr  r17, r27, r30
+        add  r17, r17, r4
+        shl  r17, r17, r32
+        ldx.64 r18, r1, r17
+        and  r17, r27, r31
+        shl  r17, r17, r32
+        stx.64 r18, r24, r17
+        addi r2, r2, 2
+        jmp  dn_fill
+dn_done:
+        halt
+
+; ---- Mklist(r1 the session, r2 a word's first posting, r3 one past its last, r4 the
+; store, r5 the list's first word in it, r6 the rows that fit) -> r0 the numbers not above zero, or -1: more
+; rows than fit; r1 the rows. The host calls it for a word with one range of postings in a table with no
+; deleted row: a row's postings follow one another, so one run along them gives each row's W, written with
+; the row to the store; then each W is replaced by the row's number, by the arithmetic of ctb_loop (a
+; remainder taken as A - quotient * B: the same number, one division less).
+mklist:
+        ld.64 r40, r1, 0                ; N rows
+        ld.64 r41, r1, 8                ; T tokens
+        ld.64 r42, r1, 16               ; postings
+        ld.64 r43, r1, 24               ; row lengths (u32)
+        ldd  r52, wt
+        mov  r47, r4                    ; the store
+        mov  r23, r2
+        mov  r24, r3
+        mov  r20, r5                    ; where the next entry goes
+        mov  r60, r5
+        mov  r61, r6
+        li   r29, 4
+        li   r30, 12
+        li   r31, 4095
+        li   r32, 3
+        li   r33, 13
+        li   r34, 8191
+        li   r35, 2
+        li   r36, 32
+        li   r37, 24
+        li   r38, 255
+        li   r39, 1
+        li   r9, 20
+        mul  r9, r9, r41                ; 20 T
+        ldc  r10, 4294967295
+        ldc  r11, 524287
+        ldc  r28, 4096
+        li   r21, 0
+        li   r63, 0                     ; rows written
+        li   r27, 0
+        addi r27, r27, -1               ; the row in hand: none yet
+        li   r26, 0                     ; its W
+mk_seg:
+        ge   r16, r23, r24
+        jnz  r16, mk_last
+        shr  r17, r23, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r42, r17            ; the postings' chunk
+        and  r17, r23, r31
+        sub  r8, r23, r17               ; the chunk's first posting
+        shl  r17, r17, r32
+        sub  r4, r24, r8
+        lt   r16, r4, r28
+        jnz  r16, mk_segn
+        mov  r4, r28
+mk_segn:
+        shl  r4, r4, r32                ; where the range or the chunk ends, in bytes
+mk_in:
+        ldx.64 r25, r18, r17            ; a posting
+        shr  r1, r25, r36               ; its row
+        shr  r2, r25, r37
+        and  r2, r2, r38
+        shl  r2, r2, r32
+        ldx.64 r3, r52, r2              ; its column's weight
+        eq   r16, r1, r27
+        jz   r16, mk_new
+        add  r26, r26, r3               ; mk-first
+mk_nx:
+        addi r17, r17, 8
+        lt   r16, r17, r4
+        jnz  r16, mk_in
+        shr  r17, r17, r32
+        add  r23, r8, r17
+        jmp  mk_seg
+mk_new:                                 ; another row: the row in hand goes to the store
+        lt   r16, r27, r21
+        jnz  r16, mk_start
+        ge   r16, r63, r61
+        jnz  r16, mk_full
+        shr  r5, r20, r30
+        shl  r5, r5, r32
+        ldx.64 r6, r47, r5
+        and  r5, r20, r31
+        shl  r5, r5, r32
+        stx.64 r6, r27, r5
+        addi r5, r5, 8
+        stx.64 r6, r26, r5
+        addi r20, r20, 2
+        addi r63, r63, 1
+mk_start:
+        mov  r27, r1
+        mov  r26, r3
+        jmp  mk_nx
+mk_last:
+        lt   r16, r27, r21
+        jnz  r16, mk_idf                ; no posting at all
+        ge   r16, r63, r61
+        jnz  r16, mk_full
+        shr  r5, r20, r30
+        shl  r5, r5, r32
+        ldx.64 r6, r47, r5
+        and  r5, r20, r31
+        shl  r5, r5, r32
+        stx.64 r6, r27, r5
+        addi r5, r5, 8
+        stx.64 r6, r26, r5
+        addi r63, r63, 1
+mk_idf:
+        mov  r1, r40
+        mov  r2, r63
+        call idf
+        mov  r12, r0
+        li   r22, 0
+        li   r62, 0                     ; numbers not above zero
+        mov  r20, r60
+mk_c:
+        ge   r16, r22, r63
+        jnz  r16, mk_done
+        shr  r17, r20, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r47, r17
+        and  r19, r20, r31
+        shl  r19, r19, r32
+        ldx.64 r27, r18, r19            ; row
+        addi r19, r19, 8
+        ldx.64 r24, r18, r19            ; W
+        lt   r16, r11, r24
+        jz   r16, mk_ncl
+        mov  r24, r11
+mk_ncl:
+        shr  r1, r27, r33
+        shl  r1, r1, r32
+        ldx.64 r2, r43, r1
+        and  r1, r27, r34
+        shl  r1, r1, r35
+        ldx.32 r25, r2, r1
+        and  r25, r25, r10              ; D, the row's tokens
+        mul  r1, r25, r40
+        li   r2, 3
+        mul  r1, r1, r2
+        add  r1, r1, r41
+        li   r2, 6
+        mul  r1, r1, r2
+        li   r2, 20
+        shl  r1, r1, r2
+        div  r1, r1, r9                 ; k in Q20
+        li   r2, 20
+        shl  r4, r24, r2
+        add  r4, r4, r1
+        li   r2, 5
+        mul  r4, r4, r2                 ; B = 5 ((W << 20) + k)
+        li   r2, 11
+        mul  r3, r24, r2
+        ldc  r2, 140737488355328        ; 2^47: below it, r << 16 cannot overflow
+        lt   r0, r4, r2
+        jz   r0, mk_coarse
+        mul  r3, r3, r12                ; A = 11 W idf, Q32
+        div  r5, r3, r4
+        mul  r7, r5, r4
+        sub  r6, r3, r7                 ; A mod B
+        li   r2, 16
+        shl  r5, r5, r2
+        shl  r6, r6, r2
+        div  r7, r6, r4
+        mul  r1, r7, r4
+        sub  r6, r6, r1
+        add  r5, r5, r7
+        shl  r5, r5, r2
+        shl  r6, r6, r2
+        div  r7, r6, r4
+        add  r3, r5, r7                 ; the contribution, Q44: floor(A 2^32 / B), exact
+        jmp  mk_have
+mk_coarse:
+        li   r2, 40
+        shl  r3, r3, r2
+        div  r3, r3, r4
+        mul  r3, r3, r12
+        li   r2, 8
+        shr  r3, r3, r2
+mk_have:
+        lt   r16, r3, r39
+        add  r62, r62, r16
+        stx.64 r18, r3, r19             ; the row's number where its W stood
+        addi r20, r20, 2
+        addi r22, r22, 1
+        jmp  mk_c
+mk_done:
+        mov  r0, r62
+        mov  r1, r63
+        halt
+mk_full:
+        li   r0, 0
+        addi r0, r0, -1
+        li   r1, 0
+        halt
+
+; ---- Mode 3. The candidates are the rows that hold the query and carry its mark (the
+; phrase loops passed over the others): written as they were met, each with a score of zero, K at most.
+; Out: r0 the rows written, r1 the rows found.
+cover:
+        li   r22, 0
+        li   r24, 0
+cv_loop:
+        ge   r16, r22, r53
+        jnz  r16, cv_done
+        ge   r16, r22, r58
+        jnz  r16, cv_done
+        shr  r17, r22, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r48, r17
+        and  r17, r22, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        shl  r19, r22, r29              ; 16 bytes an entry
+        stx.64 r57, r27, r19
+        addi r19, r19, 8
+        stx.64 r57, r24, r19            ; no score
+        addi r22, r22, 1
+        jmp  cv_loop
+cv_done:
+        mov  r0, r22
+        mov  r1, r53
+        halt
+
+; ---- Shead(r1 the store, r2 a list's first word, r3 its rows, r4 the head's first word,
+; r5 the output). The head of a list of at most 128 rows, made from the list with no query: each entry, in the
+; list's order (rising rows), goes into the output before every entry there with a lesser score, so the output
+; holds the rows best first and equal scores in rising rows: `worse`'s order, a one-word query's own. Then the
+; output's r3 entries are copied to the store as the head (harvest's hh_loop).
+shead:
+        li   r29, 4
+        li   r30, 12
+        li   r31, 4095
+        li   r32, 3
+        li   r22, 0                     ; entries placed
+sh_in:
+        ge   r16, r22, r3
+        jnz  r16, sh_out
+        shr  r17, r2, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r1, r17
+        and  r17, r2, r31
+        shl  r17, r17, r32
+        ldx.64 r27, r18, r17            ; row
+        addi r17, r17, 8
+        ldx.64 r24, r18, r17            ; its score
+        mov  r20, r22                   ; its place: after the last entry that is not worse
+sh_sh:
+        jz   r20, sh_put
+        addi r19, r20, -1
+        shl  r19, r19, r29
+        addi r21, r19, 8
+        ldx.64 r26, r5, r21             ; the score before the place
+        lt   r16, r26, r24              ; shead-flat
+        jz   r16, sh_put
+        ldx.64 r25, r5, r19             ; a lesser score: that entry moves one down
+        addi r23, r19, 16
+        stx.64 r5, r25, r23
+        addi r23, r23, 8
+        stx.64 r5, r26, r23
+        addi r20, r20, -1
+        jmp  sh_sh
+sh_put:
+        shl  r19, r20, r29
+        stx.64 r5, r27, r19
+        addi r19, r19, 8
+        stx.64 r5, r24, r19
+        addi r2, r2, 2
+        addi r22, r22, 1
+        jmp  sh_in
+sh_out:
+        li   r22, 0
+sh_cp:
+        ge   r16, r22, r3
+        jnz  r16, sh_done
+        shl  r19, r22, r29
+        ldx.64 r27, r5, r19
+        addi r19, r19, 8
+        ldx.64 r24, r5, r19
+        shr  r17, r4, r30
+        shl  r17, r17, r32
+        ldx.64 r18, r1, r17
+        and  r17, r4, r31
+        shl  r17, r17, r32
+        stx.64 r18, r27, r17
+        addi r17, r17, 8
+        stx.64 r18, r24, r17
+        addi r4, r4, 2
+        addi r22, r22, 1
+        jmp  sh_cp
+sh_done:
+        halt
+
+; ---- A mark for the host: a program that exports this reads the tokens' places
+phrase1:
+        halt

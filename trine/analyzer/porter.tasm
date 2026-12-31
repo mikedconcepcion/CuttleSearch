@@ -1,0 +1,588 @@
+; CuttleSearch: the Porter stemmer, exactly as SQLite 3.45.3's fts5PorterCb (see ../README.md).
+; Assembled after analyzer.tasm (build.sh). Works on tokbuf[0..r46) in place; registers as analyzer.tasm lists.
+;
+; SQLite's steps 1b, 1b2, 2, 3 and 4 are a `switch` on the token's second-last letter, and within a case the first
+; suffix that matches decides, even when its condition fails. The rule tables below keep SQLite's order. porter_init
+; indexes them by their last two letters (r14: 677 entries of 20 bytes, one (first rule, end) u16 pair per step;
+; entry 676 is empty, for a token not ending in two letters a..z). A step tries only the rules of the token's last
+; two letters, in order: a rule with other last letters can never match, so this is the same as trying them all.
+; pkey works the token's entry out (r35); it is worked out again only after the token changes (r15 = 1).
+;
+; p_cons (r10, 768 bytes): p_cons[b] = 1 if byte b is a consonant when 'y' is one (after a vowel or at the start),
+; p_cons[256 + b] = 1 if it is a consonant when 'y' is a vowel (after a consonant). Bytes >= 0x80 are consonants.
+; p_cons[512 + b] = 1 if some step can act on a token ending in b (c d e g i l m n r s t u y): every step needs one
+; of these at the end, so a token ending in anything else is never changed and tokemit skips the stemmer.
+
+; ---------------------------------------------------------------- the Porter stemmer, on tokbuf[0..r46)
+
+porter:
+        addi r30, r46, -1               ; step 1a
+        ldx.8 r31, r45, r30
+        li   r32, 115                   ; 's'
+        ne   r33, r31, r32
+        jnz  r33, p_1b
+        addi r30, r46, -2
+        ldx.8 r31, r45, r30
+        li   r32, 101                   ; 'e'
+        ne   r33, r31, r32
+        jnz  r33, p_1a_s
+        li   r32, 4
+        le   r33, r46, r32
+        jnz  r33, p_1a_ies
+        addi r30, r46, -4
+        ldx.8 r31, r45, r30
+        li   r32, 115
+        ne   r33, r31, r32
+        jnz  r33, p_1a_ies
+        addi r30, r46, -3
+        ldx.8 r31, r45, r30
+        ne   r33, r31, r32
+        jnz  r33, p_1a_ies
+        addi r46, r46, -2               ; sses -> ss
+        jmp  p_1b
+p_1a_ies:
+        li   r32, 3
+        le   r33, r46, r32
+        jnz  r33, p_1a_one
+        addi r30, r46, -3
+        ldx.8 r31, r45, r30
+        li   r32, 105                   ; 'i'
+        ne   r33, r31, r32
+        jnz  r33, p_1a_one
+        addi r46, r46, -2               ; ies -> i
+        jmp  p_1b
+p_1a_one:
+        addi r46, r46, -1               ; es -> e
+        jmp  p_1b
+p_1a_s: li   r32, 115
+        eq   r33, r31, r32
+        jnz  r33, p_1b                  ; ss stays
+        addi r46, r46, -1               ; s -> (nothing)
+p_1b:   call pkey
+        addi r24, r35, 2
+        ldx.16 r25, r14, r24
+        jz   r25, p_1c                  ; no step 1b rule for these last two letters
+        ldd  r1, p_step1b
+        mov  r2, r35
+        call rules
+        jz   r0, p_1c
+        call pkey
+        addi r24, r35, 6
+        ldx.16 r25, r14, r24
+        jz   r25, p_1b_t
+        ldd  r1, p_step1b2
+        addi r2, r35, 4
+        call rules
+        jnz  r0, p_1c
+p_1b_t:
+        addi r30, r46, -1               ; neither at, bl nor iz
+        ldx.8 r34, r45, r30
+        and  r24, r34, r55
+        ldx.8 r24, r10, r24
+        jz   r24, p_1b_o                ; a vowel ('y' counts as a consonant here)
+        li   r32, 108                   ; 'l'
+        eq   r33, r34, r32
+        jnz  r33, p_1b_o
+        li   r32, 115                   ; 's'
+        eq   r33, r34, r32
+        jnz  r33, p_1b_o
+        li   r32, 122                   ; 'z'
+        eq   r33, r34, r32
+        jnz  r33, p_1b_o
+        addi r30, r46, -2
+        li   r32, 0
+        lt   r33, r30, r32
+        jnz  r33, p_1b_o                ; one byte: SQLite reads before its buffer, a byte that is never a letter
+        ldx.8 r31, r45, r30
+        ne   r33, r31, r34
+        jnz  r33, p_1b_o
+        addi r46, r46, -1               ; a double consonant loses one
+        li   r15, 1
+        jmp  p_1c
+p_1b_o: mov  r1, r46
+        call meq1
+        jz   r0, p_1c
+        mov  r1, r46
+        call ostar
+        jz   r0, p_1c
+        li   r32, 101
+        stx.8 r45, r32, r46             ; + 'e'
+        addi r46, r46, 1
+        li   r15, 1
+p_1c:   addi r30, r46, -1               ; step 1c
+        ldx.8 r31, r45, r30
+        li   r32, 121                   ; 'y'
+        ne   r33, r31, r32
+        jnz  r33, p_2
+        addi r1, r46, -1
+        call vowel
+        jz   r0, p_2
+        addi r30, r46, -1
+        li   r32, 105
+        stx.8 r45, r32, r30             ; y -> i
+        li   r15, 1
+p_2:    jz   r15, p_2k
+        call pkey
+p_2k:   addi r24, r35, 10
+        ldx.16 r25, r14, r24
+        jz   r25, p_3
+        ldd  r1, p_step2
+        addi r2, r35, 8
+        call rules
+p_3:    jz   r15, p_3k
+        call pkey
+p_3k:   addi r24, r35, 14
+        ldx.16 r25, r14, r24
+        jz   r25, p_4
+        ldd  r1, p_step3
+        addi r2, r35, 12
+        call rules
+p_4:    jz   r15, p_4k
+        call pkey
+p_4k:   addi r24, r35, 18
+        ldx.16 r25, r14, r24
+        jz   r25, p_5a
+        ldd  r1, p_step4
+        addi r2, r35, 16
+        call rules
+p_5a:   addi r30, r46, -1               ; step 5a
+        ldx.8 r31, r45, r30
+        li   r32, 101
+        ne   r33, r31, r32
+        jnz  r33, p_5b
+        addi r1, r46, -1
+        call mgt1
+        jnz  r0, p_5a_cut
+        addi r1, r46, -1
+        call meq1
+        jz   r0, p_5b
+        addi r1, r46, -1
+        call ostar
+        jnz  r0, p_5b
+p_5a_cut:
+        addi r46, r46, -1
+p_5b:   li   r32, 1                     ; step 5b
+        le   r33, r46, r32
+        jnz  r33, p_done
+        addi r30, r46, -1
+        ldx.8 r31, r45, r30
+        li   r32, 108
+        ne   r33, r31, r32
+        jnz  r33, p_done
+        addi r30, r46, -2
+        ldx.8 r31, r45, r30
+        ne   r33, r31, r32
+        jnz  r33, p_done
+        addi r1, r46, -1
+        call mgt1
+        jz   r0, p_done
+        addi r46, r46, -1
+p_done: ret
+
+rules:                                  ; r1 = a rule table, r2 = the token's entry for this step in r14
+                                        ; -> r0 = 1 if a rule marked 0x80 applied; r15 = 1 if any rule applied
+        li   r0, 0
+        mov  r36, r1
+        ldx.16 r37, r14, r2             ; the first rule for these last two letters
+        addi r24, r2, 2
+        ldx.16 r34, r14, r24            ; and the end of their rules
+ru_next:
+        ge   r62, r37, r34
+        jnz  r62, ru_none
+        ldx.8 r38, r36, r37             ; suffix length
+        addi r56, r37, 1                ; where the suffix is
+        add  r39, r56, r38              ; where the replacement's length is
+        ldx.8 r60, r36, r39
+        addi r61, r39, 1
+        add  r61, r61, r60              ; where the condition is
+        le   r62, r46, r38              ; SQLite: nBuf > suffix length
+        jnz  r62, ru_skip
+        sub  r63, r46, r38              ; the stem's length
+        addi r59, r38, -2               ; the last two bytes match already; compare the rest from the end
+ru_cmp: jz   r59, ru_match
+        addi r59, r59, -1
+        add  r62, r63, r59
+        ldx.8 r57, r45, r62
+        add  r62, r56, r59
+        ldx.8 r58, r36, r62
+        ne   r62, r57, r58
+        jnz  r62, ru_skip
+        jmp  ru_cmp
+ru_match:                               ; this rule decides the step
+        ldx.8 r37, r36, r61
+        and  r37, r37, r55
+        li   r62, 7
+        and  r62, r37, r62
+        jz   r62, ru_apply
+        mov  r1, r63
+        li   r57, 1
+        eq   r57, r62, r57
+        jnz  r57, ru_c1
+        li   r57, 2
+        eq   r57, r62, r57
+        jnz  r57, ru_c2
+        li   r57, 3
+        eq   r57, r62, r57
+        jnz  r57, ru_c3
+        call vowel
+        jmp  ru_cres
+ru_c1:  call mgt0
+        jmp  ru_cres
+ru_c2:  call mgt1
+        jmp  ru_cres
+ru_c3:  call s_or_t
+ru_cres:
+        jz   r0, ru_none                ; the condition fails: nothing changes, and the step ends
+ru_apply:
+        li   r59, 0
+ru_cp:  ge   r62, r59, r60
+        jnz  r62, ru_cpd
+        addi r62, r39, 1
+        add  r62, r62, r59
+        ldx.8 r57, r36, r62
+        add  r62, r63, r59
+        stx.8 r45, r57, r62
+        addi r59, r59, 1
+        jmp  ru_cp
+ru_cpd: add  r46, r63, r60
+        li   r15, 1
+        li   r62, 7
+        shr  r0, r37, r62
+        li   r62, 1
+        and  r0, r0, r62
+        ret
+ru_skip:
+        addi r37, r61, 1                ; the next rule
+        jmp  ru_next
+ru_none:
+        li   r0, 0
+        ret
+
+pkey:                                   ; r35 = the entry of the token's last two letters; r15 = 0
+        li   r15, 0
+        li   r35, 13520                 ; entry 676: no rules
+        li   r24, 2
+        lt   r24, r46, r24
+        jnz  r24, pk_ret
+        addi r24, r46, -2
+        ldx.8 r25, r45, r24
+        addi r25, r25, -97
+        li   r26, 26
+        ltu  r27, r25, r26
+        jz   r27, pk_ret
+        addi r24, r46, -1
+        ldx.8 r24, r45, r24
+        addi r24, r24, -97
+        ltu  r27, r24, r26
+        jz   r27, pk_ret
+        mul  r25, r25, r26
+        add  r25, r25, r24
+        li   r26, 20
+        mul  r35, r25, r26
+pk_ret: ret
+
+gobble:                                 ; fts5PorterGobbleVC: r1 = start, r2 = count, r3 = previous was a consonant
+        mov  r25, r1
+        add  r26, r1, r2
+        mov  r27, r3
+        mov  r28, r25
+gv_v:   ge   r29, r28, r26              ; scan for a vowel
+        jnz  r29, gv_zero
+        ldx.8 r29, r45, r28
+        and  r29, r29, r55
+        shl  r24, r27, r11
+        or   r29, r29, r24
+        ldx.8 r27, r10, r29
+        addi r28, r28, 1
+        jnz  r27, gv_v
+gv_c:   ge   r29, r28, r26              ; then for a consonant
+        jnz  r29, gv_zero
+        ldx.8 r29, r45, r28
+        and  r29, r29, r55
+        shl  r24, r27, r11
+        or   r29, r29, r24
+        ldx.8 r27, r10, r29
+        addi r28, r28, 1
+        jz   r27, gv_c
+        sub  r0, r28, r25               ; the consonant's index + 1
+        ret
+gv_zero:
+        li   r0, 0
+        ret
+
+mgt0:                                   ; r1 = stem length -> m > 0
+        mov  r2, r1
+        li   r1, 0
+        li   r3, 0
+        call gobble
+        li   r27, 0
+        ne   r0, r0, r27
+        ret
+
+mgt1:                                   ; m > 1
+        mov  r56, r1
+        li   r1, 0
+        mov  r2, r56
+        li   r3, 0
+        call gobble
+        jz   r0, m1_no
+        mov  r57, r0
+        mov  r1, r57
+        sub  r2, r56, r57
+        li   r3, 1
+        call gobble
+        li   r27, 0
+        ne   r0, r0, r27
+        ret
+m1_no:  li   r0, 0
+        ret
+
+meq1:                                   ; m = 1
+        mov  r56, r1
+        li   r1, 0
+        mov  r2, r56
+        li   r3, 0
+        call gobble
+        jz   r0, mq_no
+        mov  r57, r0
+        mov  r1, r57
+        sub  r2, r56, r57
+        li   r3, 1
+        call gobble
+        li   r27, 0
+        eq   r0, r0, r27
+        ret
+mq_no:  li   r0, 0
+        ret
+
+s_or_t:                                 ; m > 1 and the stem ends in s or t
+        addi r24, r1, -1
+        ldx.8 r25, r45, r24
+        li   r26, 115
+        eq   r27, r25, r26
+        jnz  r27, st_yes
+        li   r26, 116
+        eq   r27, r25, r26
+        jnz  r27, st_yes
+        li   r0, 0
+        ret
+st_yes: tail mgt1
+
+ostar:                                  ; *o: consonant, vowel, consonant, the last not w, x or y
+        mov  r56, r1
+        addi r24, r56, -1
+        ldx.8 r25, r45, r24
+        li   r26, 119
+        eq   r27, r25, r26
+        jnz  r27, os_no
+        li   r26, 120
+        eq   r27, r25, r26
+        jnz  r27, os_no
+        li   r26, 121
+        eq   r27, r25, r26
+        jnz  r27, os_no
+        li   r58, 0                     ; mask
+        li   r57, 0                     ; consonant?
+        li   r59, 0
+os_loop:
+        ge   r27, r59, r56
+        jnz  r27, os_end
+        ldx.8 r24, r45, r59
+        and  r24, r24, r55
+        shl  r25, r57, r11
+        or   r24, r24, r25
+        ldx.8 r57, r10, r24
+        add  r58, r58, r58
+        add  r58, r58, r57
+        addi r59, r59, 1
+        jmp  os_loop
+os_end: li   r27, 7
+        and  r58, r58, r27
+        li   r27, 5
+        eq   r0, r58, r27
+        ret
+os_no:  li   r0, 0
+        ret
+
+vowel:                                  ; *v*: a vowel in the stem ('y' counts after the first byte)
+        mov  r56, r1
+        li   r59, 0
+        li   r24, 0
+vw_loop:
+        ge   r27, r59, r56
+        jnz  r27, vw_no
+        ldx.8 r25, r45, r59
+        and  r25, r25, r55
+        or   r25, r25, r24
+        ldx.8 r25, r10, r25
+        jz   r25, vw_yes
+        li   r24, 256
+        addi r59, r59, 1
+        jmp  vw_loop
+vw_yes: li   r0, 1
+        ret
+vw_no:  li   r0, 0
+        ret
+
+; ---------------------------------------------------------------- set-up: p_cons and the rule index
+
+porter_init:
+        li   r1, 768
+        alloc.arena r10, r1
+        li   r20, 0
+        li   r21, 1
+pi_one: li   r22, 512
+        ge   r23, r20, r22
+        jnz  r23, pi_vow
+        stx.8 r10, r21, r20
+        addi r20, r20, 1
+        jmp  pi_one
+pi_vow: li   r21, 0
+        st.8 r10, r21, 97
+        st.8 r10, r21, 101
+        st.8 r10, r21, 105
+        st.8 r10, r21, 111
+        st.8 r10, r21, 117
+        st.8 r10, r21, 353
+        st.8 r10, r21, 357
+        st.8 r10, r21, 361
+        st.8 r10, r21, 367
+        st.8 r10, r21, 373
+        st.8 r10, r21, 377
+        li   r21, 1                     ; the last bytes some step can act on
+        st.8 r10, r21, 611
+        st.8 r10, r21, 612
+        st.8 r10, r21, 613
+        st.8 r10, r21, 615
+        st.8 r10, r21, 617
+        st.8 r10, r21, 620
+        st.8 r10, r21, 621
+        st.8 r10, r21, 622
+        st.8 r10, r21, 626
+        st.8 r10, r21, 627
+        st.8 r10, r21, 628
+        st.8 r10, r21, 629
+        li   r20, 633
+        st.8 r10, r21, 633
+        li   r1, 13540                  ; 677 entries: five steps of (first rule, end) as u16
+        alloc.arena r14, r1
+        ldd  r1, p_step1b
+        li   r2, 0
+        call idx_build
+        ldd  r1, p_step1b2
+        li   r2, 4
+        call idx_build
+        ldd  r1, p_step2
+        li   r2, 8
+        call idx_build
+        ldd  r1, p_step3
+        li   r2, 12
+        call idx_build
+        ldd  r1, p_step4
+        li   r2, 16
+        tail idx_build
+
+idx_build:                              ; r1 = a rule table, r2 = its step's place in an entry (0, 4, ... 16)
+        mov  r36, r1
+        li   r37, 0
+ib_next:
+        ldx.8 r38, r36, r37             ; suffix length
+        jz   r38, ib_done
+        add  r39, r37, r38              ; the suffix's last byte
+        ldx.8 r24, r36, r39
+        addi r24, r24, -97
+        addi r25, r39, -1
+        ldx.8 r25, r36, r25             ; and its second-last
+        addi r25, r25, -97
+        li   r26, 26
+        mul  r25, r25, r26
+        add  r24, r25, r24
+        li   r26, 20
+        mul  r24, r24, r26
+        add  r24, r24, r2               ; the entry
+        addi r39, r39, 1
+        ldx.8 r60, r36, r39             ; the replacement's length
+        add  r61, r39, r60
+        addi r61, r61, 2                ; the next rule: past the replacement and the condition
+        addi r25, r24, 2
+        ldx.16 r26, r14, r25            ; the entry's end so far (0: no rule yet)
+        jnz  r26, ib_end
+        stx.16 r14, r37, r24
+ib_end: stx.16 r14, r61, r25
+        mov  r37, r61
+        jmp  ib_next
+ib_done:
+        ret
+
+; ---------------------------------------------------------------- Porter rule tables
+; One rule per line: suffix length, suffix, replacement length, replacement, condition.
+; Condition: 0 none, 1 m>0, 2 m>1, 3 m>1 and (*s or *t), 4 *v*; +0x80: the step reports "applied" (1b, 1b2).
+; A table ends with a zero length. SQLite's order; each letter's rules are together.
+
+.data p_step1b
+        .ascii "\x03eed\x02ee\x01"
+        .ascii "\x02ed\x00\x84"
+        .ascii "\x03ing\x00\x84"
+        .ascii "\x00"
+
+.data p_step1b2
+        .ascii "\x02at\x03ate\x80"
+        .ascii "\x02bl\x03ble\x80"
+        .ascii "\x02iz\x03ize\x80"
+        .ascii "\x00"
+
+.data p_step2
+        .ascii "\x07ational\x03ate\x01"
+        .ascii "\x06tional\x04tion\x01"
+        .ascii "\x04enci\x04ence\x01"
+        .ascii "\x04anci\x04ance\x01"
+        .ascii "\x04izer\x03ize\x01"
+        .ascii "\x04logi\x03log\x01"
+        .ascii "\x03bli\x03ble\x01"
+        .ascii "\x04alli\x02al\x01"
+        .ascii "\x05entli\x03ent\x01"
+        .ascii "\x03eli\x01e\x01"
+        .ascii "\x05ousli\x03ous\x01"
+        .ascii "\x07ization\x03ize\x01"
+        .ascii "\x05ation\x03ate\x01"
+        .ascii "\x04ator\x03ate\x01"
+        .ascii "\x05alism\x02al\x01"
+        .ascii "\x07iveness\x03ive\x01"
+        .ascii "\x07fulness\x03ful\x01"
+        .ascii "\x07ousness\x03ous\x01"
+        .ascii "\x05aliti\x02al\x01"
+        .ascii "\x05iviti\x03ive\x01"
+        .ascii "\x06biliti\x03ble\x01"
+        .ascii "\x00"
+
+.data p_step3
+        .ascii "\x04ical\x02ic\x01"
+        .ascii "\x04ness\x00\x01"
+        .ascii "\x05icate\x02ic\x01"
+        .ascii "\x05iciti\x02ic\x01"
+        .ascii "\x03ful\x00\x01"
+        .ascii "\x05ative\x00\x01"
+        .ascii "\x05alize\x02al\x01"
+        .ascii "\x00"
+
+.data p_step4
+        .ascii "\x02al\x00\x02"
+        .ascii "\x04ance\x00\x02"
+        .ascii "\x04ence\x00\x02"
+        .ascii "\x02er\x00\x02"
+        .ascii "\x02ic\x00\x02"
+        .ascii "\x04able\x00\x02"
+        .ascii "\x04ible\x00\x02"
+        .ascii "\x03ant\x00\x02"
+        .ascii "\x05ement\x00\x02"
+        .ascii "\x04ment\x00\x02"
+        .ascii "\x03ent\x00\x02"
+        .ascii "\x03ion\x00\x03"
+        .ascii "\x02ou\x00\x02"
+        .ascii "\x03ism\x00\x02"
+        .ascii "\x03ate\x00\x02"
+        .ascii "\x03iti\x00\x02"
+        .ascii "\x03ous\x00\x02"
+        .ascii "\x03ive\x00\x02"
+        .ascii "\x03ize\x00\x02"
+        .ascii "\x00"

@@ -1,8 +1,39 @@
 # Changelog
 
 All notable changes to CuttleSearch are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/), and CuttleSearch tracks the
-same version line as the shared `cuttledb-server` engine it ships on.
+[Keep a Changelog](https://keepachangelog.com/), and since 1.0.0
+CuttleSearch has a version line of its own (0.9.0 and before shared CuttleDB's).
+
+## [1.0.0] - 2026-12-31
+
+A new engine, written in the assembly language of [Trine](https://github.com/mikedconcepcion/Trine). The HTTP API is
+0.9.0's; how the server is started is new. See [docs/UPGRADING.md](docs/UPGRADING.md).
+
+### Added
+- `match=`: phrases and word beginnings (`"lazy dog"`, `"riv"*`), several joined by OR.
+- Documents from any source: a rows file, and `scripts/make_rows.py` to make one from JSON lines or an SQLite query.
+- An index that follows a CuttleDB table: `cuttledb:HOST:PORT/TABLE` in the place of a file. Changes show in searches a
+  moment later, without a restart; `/health` says whether the table is followed.
+- `--http [ADDR:]PORT`, `--index NAME=ROWS` (up to 8), `--allow-origin ORIGIN|any`.
+- A build with no database in it (`CS_DB=none`).
+- The whole source, the engine included.
+- A collection too large for the server (about 3 million words) is refused at the start, with the limit named.
+
+### Changed
+- `q` ranks as SQLite's FTS5 does (its bm25, its word rules with Porter's endings), so the order of results can differ.
+- The server listens on this machine only unless an address is given, and sends no `Access-Control-Allow-Origin`
+  unless `--allow-origin` says so.
+- The program is `cuttlesearch-host`; `cuttledb-server cuttlesearch.obin` is gone.
+- The snapshot is named at the start; without one the server stops with a message.
+- `mode=vector` and `mode=hybrid` are still answered with `501`; the message now says that they are not supported.
+
+### Fixed
+- One slow client held up every other. Now up to 256 connections are served side by side, each request within 10 s.
+- A parameter after a value longer than its limit was ignored.
+- The deployment guide's example made a number column and lost the text (`body:STRING`; it is `body:2`).
+
+### Not carried over
+- The in-browser kit (`wasm/`) and 0.9.0's program (`server/`) are not in this tree. They stay at the tag `v0.9.0`.
 
 ## [0.9.0] — 2026-06-06
 

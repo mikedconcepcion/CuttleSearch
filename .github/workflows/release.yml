@@ -1,0 +1,62 @@
+name: release
+
+# A v* tag is built from source and checked on Linux and Windows, the files are signed, and a DRAFT release is made
+# with them. Only the maintainers see a draft; publishing it is done by hand.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag, VERSION and the changelog agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          V="${TAG#v}"
+          [ "$(tr -d '[:space:]' < VERSION)" = "$V" ]
+          grep -q "^## \[$V\]" CHANGELOG.md
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    uses: ./.github/workflows/build.yml
+    with:
+      os: ${{ matrix.os }}
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write    # the draft
+      id-token: write    # sigstore's keyless signature
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@v3
+      - name: Checksums and signatures
+        working-directory: dist
+        run: |
+          sha256sum cuttlesearch-* > SHA256SUMS.txt
+          for f in cuttlesearch-linux-x64.tar.gz cuttlesearch-windows-x64.zip SHA256SUMS.txt; do
+            cosign sign-blob --yes --bundle "$f.cosign.bundle" "$f"
+          done
+          ls -l
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "CuttleSearch $TAG" \
+            --notes "See CHANGELOG.md and docs/UPGRADING.md." dist/*

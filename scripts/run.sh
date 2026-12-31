@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
-# Run CuttleSearch locally. Resolves the runtime from bin/ and execs the program
-# from server/ so index.snap is found relative to it.
+# Serve a rows file or a CuttleDB snapshot on this machine:  scripts/run.sh docs.rows [PORT]   (snap:FILE works too)
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENGINE="$ROOT/bin/cuttledb-server"
-[ -x "$ENGINE" ] || ENGINE="$ROOT/bin/cuttledb-server.exe"   # Windows/Git-Bash fallback
-
-if [ ! -x "$ENGINE" ]; then
-    echo "error: engine not found at $ROOT/bin/cuttledb-server[.exe]" >&2
-    echo "       see bin/README.md for how to obtain the engine binary." >&2
-    exit 1
-fi
-
-cd "$ROOT/server"
-exec "$ENGINE" cuttlesearch.obin
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ $# -ge 1 ] || { echo "usage: scripts/run.sh <docs.rows | snap:FILE> [PORT]" >&2; exit 1; }
+case "$1" in snap:*) names="cuttlesearch-host" ;; *) names="cuttlesearch-host-nodb cuttlesearch-host" ;; esac
+for n in $names; do
+    for f in "$root/trine/build/$n" "$root/trine/build/$n.exe"; do
+        [ ! -x "$f" ] || exec "$f" "$1" --http "${2:-8787}"
+    done
+done
+echo "not built yet: see Build in README.md" >&2
+exit 1
