@@ -134,8 +134,15 @@ was measured.
 
 ## Build
 
-Any C compiler that speaks C11 (gcc from MSYS2 on Windows, clang with `CC=clang` on Linux) and Python 3. The checks are
-in [trine/README.md](trine/README.md). Trine first:
+Any C compiler that speaks C11 (gcc from MSYS2 on Windows, clang on Linux) and Python 3. The checks are in
+[trine/README.md](trine/README.md). On Linux, first name the compiler, with a setting that Trine 1.1.2 leaves out and
+older systems such as Ubuntu 22.04 need:
+
+```bash
+printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE "$@"\n' > trine-cc && chmod +x trine-cc && export CC="$PWD/trine-cc"
+```
+
+Then Trine, and CuttleSearch on it:
 
 ```bash
 git clone --branch v1.1.2 https://github.com/mikedconcepcion/Trine

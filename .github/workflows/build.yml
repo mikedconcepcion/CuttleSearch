@@ -52,7 +52,10 @@ jobs:
             echo "exe=" >> "$GITHUB_OUTPUT"
             echo "asset=cuttlesearch-linux-x64" >> "$GITHUB_OUTPUT"
             echo "ROOT=$PWD" >> "$GITHUB_ENV"
-            echo "CC=clang" >> "$GITHUB_ENV"
+            # Trine 1.1.2's build.sh leaves out a setting that this Ubuntu needs (README.md, Build)
+            printf '#!/bin/sh\nexec clang -D_DEFAULT_SOURCE "$@"\n' > "$RUNNER_TEMP/trine-cc"
+            chmod +x "$RUNNER_TEMP/trine-cc"
+            echo "CC=$RUNNER_TEMP/trine-cc" >> "$GITHUB_ENV"
           fi
 
       - name: Build Trine, then both forms
